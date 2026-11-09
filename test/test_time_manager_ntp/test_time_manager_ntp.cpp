@@ -154,6 +154,195 @@ void test_time_manager_berlin_reports_current_dst_offset() {
     TEST_ASSERT_EQUAL_INT(120, manager.currentUtcOffsetMinutes());
 }
 
+void test_time_manager_supports_atlantic_timezones_and_persists_selection() {
+    struct ZoneCase {
+        const char *name;
+        const char *posix;
+    };
+    const ZoneCase cases[] = {
+        { "America/Halifax", "AST4ADT,M3.2.0,M11.1.0" },
+        { "America/Moncton", "AST4ADT,M3.2.0,M11.1.0" },
+        { "America/Puerto_Rico", "AST4" },
+    };
+    for (const auto &zone : cases) {
+        StorageManager storage;
+        storage.begin();
+        TimeManager manager;
+        manager.begin(storage);
+        const int index = TimeManager::findTimezoneIndex(zone.name);
+        TEST_ASSERT_TRUE(manager.setTimezoneIndex(index));
+        TEST_ASSERT_EQUAL_STRING(zone.name, manager.getTimezone().name);
+        TEST_ASSERT_EQUAL_INT(-240, manager.getTimezone().offset_min);
+        TEST_ASSERT_EQUAL_STRING(zone.name, storage.config().tz_name.c_str());
+        TEST_ASSERT_EQUAL_INT(index, storage.config().tz_index);
+        TEST_ASSERT_TRUE(manager.updateWifiState(true, true));
+        TEST_ASSERT_EQUAL_STRING(zone.posix, SntpMock::lastTimezone());
+
+        // Named settings remain authoritative even if an older list stored
+        // a different numeric position for the selected zone.
+        storage.config().tz_index = 0;
+        TimeManager reloaded;
+        reloaded.begin(storage);
+        TEST_ASSERT_EQUAL_STRING(zone.name, reloaded.getTimezone().name);
+        TEST_ASSERT_EQUAL_INT(index, storage.config().tz_index);
+    }
+}
+
+void test_time_manager_atlantic_canada_switches_at_local_two_am() {
+    struct ClockCase {
+        time_t utc;
+        int year, month, day, hour, minute, second, dst;
+    };
+    const ClockCase cases[] = {
+        { 1768478400, 2026, 1, 15, 8, 0, 0, 0 }, // Winter UTC-4.
+        { 1772949599, 2026, 3, 8, 1, 59, 59, 0 },
+        { 1772949600, 2026, 3, 8, 3, 0, 0, 1 },  // Spring skips 02:00.
+        { 1784116800, 2026, 7, 15, 9, 0, 0, 1 }, // Summer UTC-3.
+        { 1793509199, 2026, 11, 1, 1, 59, 59, 1 },
+        { 1793509200, 2026, 11, 1, 1, 0, 0, 0 }, // Autumn repeats 01:00.
+        { 1805003999, 2027, 3, 14, 1, 59, 59, 0 },
+        { 1805004000, 2027, 3, 14, 3, 0, 0, 1 },
+        { 1825563599, 2027, 11, 7, 1, 59, 59, 1 },
+        { 1825563600, 2027, 11, 7, 1, 0, 0, 0 },
+    };
+    for (const char *name : { "America/Halifax", "America/Moncton" }) {
+        StorageManager storage;
+        storage.begin();
+        storage.config().tz_name = name;
+        TimeManager manager;
+        manager.begin(storage);
+        TEST_ASSERT_EQUAL_STRING(name, manager.getTimezone().name);
+        for (const auto &sample : cases) {
+            setNowEpoch(sample.utc);
+            tm local = {};
+            TEST_ASSERT_TRUE(manager.getLocalTime(local));
+            TEST_ASSERT_EQUAL_INT(sample.year, local.tm_year + 1900);
+            TEST_ASSERT_EQUAL_INT(sample.month, local.tm_mon + 1);
+            TEST_ASSERT_EQUAL_INT(sample.day, local.tm_mday);
+            TEST_ASSERT_EQUAL_INT(sample.hour, local.tm_hour);
+            TEST_ASSERT_EQUAL_INT(sample.minute, local.tm_min);
+            TEST_ASSERT_EQUAL_INT(sample.second, local.tm_sec);
+            TEST_ASSERT_EQUAL_INT(sample.dst, local.tm_isdst);
+            TEST_ASSERT_EQUAL_INT(sample.dst ? -180 : -240,
+                                  manager.currentUtcOffsetMinutes());
+        }
+    }
+}
+
+void test_time_manager_puerto_rico_stays_at_utc_minus_four() {
+    struct ClockCase {
+        time_t utc;
+        int hour, minute, second;
+    };
+    const ClockCase cases[] = {
+        { 1768478400, 8, 0, 0 },
+        { 1772949599, 1, 59, 59 },
+        { 1772949600, 2, 0, 0 },
+        { 1784116800, 8, 0, 0 },
+        { 1793509199, 0, 59, 59 },
+        { 1793509200, 1, 0, 0 },
+    };
+    StorageManager storage;
+    storage.begin();
+    storage.config().tz_name = "America/Puerto_Rico";
+    TimeManager manager;
+    manager.begin(storage);
+    TEST_ASSERT_EQUAL_STRING("America/Puerto_Rico", manager.getTimezone().name);
+    for (const auto &sample : cases) {
+        setNowEpoch(sample.utc);
+        tm local = {};
+        TEST_ASSERT_TRUE(manager.getLocalTime(local));
+        TEST_ASSERT_EQUAL_INT(sample.hour, local.tm_hour);
+        TEST_ASSERT_EQUAL_INT(sample.minute, local.tm_min);
+        TEST_ASSERT_EQUAL_INT(sample.second, local.tm_sec);
+        TEST_ASSERT_EQUAL_INT(0, local.tm_isdst);
+        TEST_ASSERT_EQUAL_INT(-240, manager.currentUtcOffsetMinutes());
+    }
+}
+
+void test_time_manager_preserves_named_zones_with_stale_numeric_indices() {
+    for (size_t i = 0; i < TIME_ZONE_COUNT; ++i) {
+        StorageManager storage;
+        storage.begin();
+        storage.config().tz_name = kTimeZones[i].name;
+        storage.config().tz_index = 0;
+        TimeManager manager;
+        manager.begin(storage);
+        TEST_ASSERT_EQUAL_STRING(kTimeZones[i].name, manager.getTimezone().name);
+        TEST_ASSERT_EQUAL_INT(i, storage.config().tz_index);
+    }
+}
+
+void test_time_manager_existing_eastern_zone_reports_offset_at_dst_boundaries() {
+    StorageManager storage;
+    storage.begin();
+    storage.config().tz_name = "America/New_York";
+    TimeManager manager;
+    manager.begin(storage);
+    const struct {
+        time_t utc;
+        int offset;
+    } cases[] = {
+        { 1772953199, -300 }, // 2026-03-08 06:59:59 UTC.
+        { 1772953200, -240 },
+        { 1793512799, -240 }, // 2026-11-01 05:59:59 UTC.
+        { 1793512800, -300 },
+    };
+    for (const auto &sample : cases) {
+        setNowEpoch(sample.utc);
+        TEST_ASSERT_EQUAL_INT(sample.offset, manager.currentUtcOffsetMinutes());
+    }
+}
+
+void test_time_manager_utc_offset_handles_date_rollovers_and_fractional_zones() {
+    const struct {
+        const char *name;
+        time_t utc;
+        int offset;
+    } cases[] = {
+        { "Pacific/Kiritimati", 1767182400, 840 }, // Local 2026, UTC still 2025.
+        { "Etc/GMT+12", 1767227400, -720 },        // Local 2025, UTC already 2026.
+        { "Asia/Kathmandu", 1767227400, 345 },
+        { "Asia/Kolkata", 1767227400, 330 },
+    };
+    for (const auto &sample : cases) {
+        StorageManager storage;
+        storage.begin();
+        storage.config().tz_name = sample.name;
+        TimeManager manager;
+        manager.begin(storage);
+        setNowEpoch(sample.utc);
+        TEST_ASSERT_EQUAL_INT(sample.offset, manager.currentUtcOffsetMinutes());
+    }
+}
+
+void test_time_manager_preserves_legacy_numeric_zones_after_list_expansion() {
+    const char *legacy_names[] = {
+        "Etc/GMT+12", "Pacific/Midway", "Pacific/Honolulu", "America/Anchorage",
+        "America/Los_Angeles", "America/Denver", "America/Chicago", "America/New_York",
+        "America/Santiago", "America/St_Johns", "America/Sao_Paulo", "Atlantic/South_Georgia",
+        "Atlantic/Azores", "Europe/London", "Europe/Paris", "Europe/Kiev",
+        "Africa/Cairo", "Europe/Moscow", "Asia/Tehran", "Asia/Dubai",
+        "Asia/Kabul", "Asia/Karachi", "Asia/Kolkata", "Asia/Kathmandu",
+        "Asia/Dhaka", "Asia/Yangon", "Asia/Bangkok", "Asia/Shanghai",
+        "Asia/Singapore", "Asia/Tokyo", "Australia/Adelaide", "Australia/Brisbane",
+        "Australia/Sydney", "Pacific/Noumea", "Pacific/Auckland", "Pacific/Chatham",
+        "Pacific/Tongatapu", "Pacific/Kiritimati",
+    };
+    for (size_t i = 0; i < sizeof(legacy_names) / sizeof(legacy_names[0]); ++i) {
+        StorageManager storage;
+        storage.begin();
+        storage.config().tz_name = "";
+        storage.config().tz_index = static_cast<int>(i);
+        TimeManager manager;
+        manager.begin(storage);
+        TEST_ASSERT_EQUAL_STRING(legacy_names[i], manager.getTimezone().name);
+        TEST_ASSERT_EQUAL_STRING(legacy_names[i], storage.config().tz_name.c_str());
+        TEST_ASSERT_EQUAL_INT(TimeManager::findTimezoneIndex(legacy_names[i]),
+                              storage.config().tz_index);
+    }
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_time_manager_ntp_uses_default_public_servers_when_custom_server_is_empty);
@@ -165,5 +354,12 @@ int main(int, char **) {
     RUN_TEST(test_time_manager_supports_brisbane_without_dst);
     RUN_TEST(test_time_manager_supports_berlin_with_dst_rules);
     RUN_TEST(test_time_manager_berlin_reports_current_dst_offset);
+    RUN_TEST(test_time_manager_supports_atlantic_timezones_and_persists_selection);
+    RUN_TEST(test_time_manager_atlantic_canada_switches_at_local_two_am);
+    RUN_TEST(test_time_manager_puerto_rico_stays_at_utc_minus_four);
+    RUN_TEST(test_time_manager_preserves_named_zones_with_stale_numeric_indices);
+    RUN_TEST(test_time_manager_existing_eastern_zone_reports_offset_at_dst_boundaries);
+    RUN_TEST(test_time_manager_utc_offset_handles_date_rollovers_and_fractional_zones);
+    RUN_TEST(test_time_manager_preserves_legacy_numeric_zones_after_list_expansion);
     return UNITY_END();
 }

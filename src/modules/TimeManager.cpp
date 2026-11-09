@@ -1144,16 +1144,17 @@ int TimeManager::currentUtcOffsetMinutes() const {
     if (now <= Config::TIME_VALID_EPOCH) {
         return getTimezone().offset_min;
     }
-    tm utc_tm = {};
-    if (!gmtimeInto(now, utc_tm)) {
+    tm local_tm = {};
+    if (!localtimeInto(now, local_tm)) {
         return getTimezone().offset_min;
     }
-    utc_tm.tm_isdst = -1;
-    time_t utc_as_local = mktime(&utc_tm);
-    if (utc_as_local == static_cast<time_t>(-1)) {
+    // Use the offset at this instant. Reinterpreting UTC fields with mktime()
+    // can choose the other side of a DST transition several hours away.
+    const time_t local_as_utc = utcTmToEpoch(local_tm);
+    if (local_as_utc == static_cast<time_t>(-1)) {
         return getTimezone().offset_min;
     }
-    long diff_sec = static_cast<long>(difftime(now, utc_as_local));
+    const long diff_sec = static_cast<long>(difftime(local_as_utc, now));
     return static_cast<int>(diff_sec / 60L);
 }
 
