@@ -9,6 +9,7 @@ namespace I2cMock {
 
 void reset();
 void setDevicePresent(uint8_t addr, bool present);
+void setProbeError(uint8_t addr, esp_err_t error);
 void setCommandFailure(uint8_t addr, uint16_t cmd, bool fail);
 void setCommandAdvanceMs(uint32_t advance_ms);
 void setCommandRead(uint8_t addr, uint16_t cmd, const uint8_t *data, size_t len);

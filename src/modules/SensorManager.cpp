@@ -729,7 +729,7 @@ void SensorManager::begin(StorageManager &storage, float temp_offset, float hum_
                     sen0466_.label(),
                     static_cast<unsigned>(sen0466_.address()));
     } else {
-        Logger::log(Logger::Info, "Sensors", "%s not installed", sen0466_.label());
+        Logger::log(Logger::Debug, "Sensors", "%s startup probe incomplete; driver handles retries", sen0466_.label());
     }
 
     optional_gas_.begin();
@@ -738,7 +738,7 @@ void SensorManager::begin(StorageManager &storage, float temp_offset, float hum_
                     optional_gas_.label(),
                     static_cast<unsigned>(optional_gas_.address()));
     } else {
-        Logger::log(Logger::Info, "Sensors", "%s slot not installed", optional_gas_.label());
+        Logger::log(Logger::Debug, "Sensors", "%s slot startup probe incomplete; driver handles retries", optional_gas_.label());
     }
 
     const uint32_t sen66_probe_start_ms = millis() + Config::SEN66_STARTUP_GRACE_MS;

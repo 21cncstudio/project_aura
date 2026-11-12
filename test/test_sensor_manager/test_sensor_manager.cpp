@@ -1608,8 +1608,28 @@ void test_sen0321_manager_keeps_ppm_precision_and_invalidates_stale() {
     TEST_ASSERT_FALSE(data.nh3_valid);
 }
 
+
+void test_sensor_manager_leaves_optional_absence_summary_to_drivers() {
+    Logger::begin(Serial, Logger::Info);
+    Logger::setSerialOutputEnabled(false);
+    StorageManager storage;
+    storage.begin();
+    SensorManager manager;
+    manager.begin(storage, 0.0f, 0.0f);
+    Logger::RecentEntry recent[64];
+    const size_t count = Logger::copyRecent(recent, 64);
+    for (size_t i = 0; i < count; ++i) {
+        if (recent[i].level != Logger::Info || std::strcmp(recent[i].tag, "Sensors") != 0) {
+            continue;
+        }
+        TEST_ASSERT_FALSE(std::strncmp(recent[i].message, "SEN0466 CO", 10) == 0);
+        TEST_ASSERT_NULL(std::strstr(recent[i].message, "slot not installed"));
+    }
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_sensor_manager_leaves_optional_absence_summary_to_drivers);
     RUN_TEST(test_sen0321_manager_keeps_ppm_precision_and_invalidates_stale);
     RUN_TEST(test_history_freshness_counts_equal_new_acquisitions_once);
     RUN_TEST(test_sen69c_history_counts_values_and_particle_numbers_separately);

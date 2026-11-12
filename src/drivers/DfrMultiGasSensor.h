@@ -108,6 +108,9 @@ private:
 
     DfrMultiGasSensorConfig config_{};
     bool present_ = false;
+    bool detected_once_ = false;
+    bool absence_info_logged_ = false;
+    bool last_probe_expected_absence_ = false;
     bool data_valid_ = false;
     bool warned_type_mismatch_ = false;
     float ppm_ = 0.0f;

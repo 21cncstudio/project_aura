@@ -19,6 +19,7 @@ namespace {
 struct DeviceState {
     bool present = false;
     uint32_t address_only_probe_count = 0;
+    esp_err_t probe_error = ESP_OK;
     std::array<uint8_t, 256> regs{};
     std::array<bool, 256> read_fail{};
     std::array<uint32_t, 256> read_call_count{};
@@ -93,6 +94,10 @@ void setRawReadLimit(uint8_t addr, size_t length) { device(addr).raw_read_limit 
 
 void setDevicePresent(uint8_t addr, bool present) {
     device(addr).present = present;
+}
+
+void setProbeError(uint8_t addr, esp_err_t error) {
+    device(addr).probe_error = error;
 }
 
 void setCommandFailure(uint8_t addr, uint16_t cmd, bool fail) {
@@ -293,6 +298,9 @@ esp_err_t i2c_master_cmd_begin(i2c_port_t port, i2c_cmd_handle_t cmd, TickType_t
     }
     if (cmd->payload.empty()) {
         ++device(cmd->addr).address_only_probe_count;
+        if (device(cmd->addr).probe_error != ESP_OK) {
+            return device(cmd->addr).probe_error;
+        }
     }
     if (!device(cmd->addr).present) {
         return ESP_FAIL;

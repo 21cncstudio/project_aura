@@ -5,6 +5,7 @@
 struct Gp8403TestState {
     bool begin_ok = true;
     bool probe_ok = true;
+    bool probe_address_nack = true;
     bool range_ok = true;
     bool write_ok = true;
     uint32_t begin_calls = 0;
@@ -24,12 +25,15 @@ public:
 
     bool begin(uint8_t) {
         ++state().begin_calls;
+        last_probe_address_nack_ = !state().begin_ok && state().probe_address_nack;
         return state().begin_ok;
     }
     bool probe() {
         ++state().probe_calls;
+        last_probe_address_nack_ = !state().probe_ok && state().probe_address_nack;
         return state().probe_ok;
     }
+    bool lastProbeWasAddressNack() const { return last_probe_address_nack_; }
     bool setOutputRange10V() {
         ++state().range_calls;
         return state().range_ok;
@@ -44,4 +48,6 @@ public:
         state().last_write_mv = millivolts;
         return state().write_ok;
     }
+private:
+    bool last_probe_address_nack_ = false;
 };
