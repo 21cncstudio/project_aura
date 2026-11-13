@@ -1,4 +1,7 @@
 #include <unity.h>
+#include <cstdlib>
+#include <string>
+#include "ui/UiTimeZoneDraft.h"
 
 #include "ArduinoMock.h"
 #include "SntpMock.h"
@@ -343,6 +346,128 @@ void test_time_manager_preserves_legacy_numeric_zones_after_list_expansion() {
     }
 }
 
+
+void test_timezone_draft_browsing_all_zones_does_not_change_runtime_or_preferences() {
+    StorageManager storage;
+    storage.begin();
+    storage.config().tz_name = "Europe/London";
+    TimeManager manager;
+    manager.begin(storage);
+    setNowEpoch(1794603600); // 2026-11-13 21:00 UTC, Sydney is already Nov 14.
+    const int active = manager.getTimezoneIndex();
+    const std::string active_posix = getenv("TZ") ? getenv("TZ") : "";
+    UiTimeZoneDraft draft;
+    draft.begin(manager);
+    bool preview_crossed_midnight = false;
+    for (size_t i = 0; i < TIME_ZONE_COUNT * 2; ++i) {
+        draft.adjust(manager, 1);
+        if (std::string(draft.selection(manager).name) == "Australia/Sydney") {
+            preview_crossed_midnight = true;
+        }
+        TEST_ASSERT_EQUAL_INT(active, manager.getTimezoneIndex());
+        TEST_ASSERT_EQUAL_STRING("Europe/London", storage.config().tz_name.c_str());
+        TEST_ASSERT_EQUAL_STRING(active_posix.c_str(), getenv("TZ"));
+        tm local{};
+        TEST_ASSERT_TRUE(manager.getLocalTime(local));
+        TEST_ASSERT_EQUAL_INT(13, local.tm_mday);
+        TEST_ASSERT_EQUAL_INT(21, local.tm_hour);
+        TEST_ASSERT_EQUAL_INT64(1794603600, mockNow());
+    }
+    TEST_ASSERT_TRUE(preview_crossed_midnight);
+    TEST_ASSERT_FALSE(draft.hasChanges(manager));
+    TEST_ASSERT_FALSE(draft.apply(manager));
+}
+
+void test_timezone_draft_apply_changes_only_the_final_selection_and_keeps_epoch() {
+    StorageManager storage;
+    storage.begin();
+    storage.config().tz_name = "Europe/London";
+    TimeManager manager;
+    manager.begin(storage);
+    setNowEpoch(1794603600);
+    UiTimeZoneDraft draft;
+    draft.begin(manager);
+    const int destination = TimeManager::findTimezoneIndex("America/Halifax");
+    draft.adjust(manager, destination - manager.getTimezoneIndex());
+    TEST_ASSERT_TRUE(draft.hasChanges(manager));
+    TEST_ASSERT_EQUAL_STRING("Europe/London", manager.getTimezone().name);
+    TEST_ASSERT_EQUAL_STRING("Europe/London", storage.config().tz_name.c_str());
+    TEST_ASSERT_TRUE(draft.apply(manager));
+    TEST_ASSERT_FALSE(draft.hasChanges(manager));
+    TEST_ASSERT_EQUAL_STRING("America/Halifax", manager.getTimezone().name);
+    TEST_ASSERT_EQUAL_STRING("America/Halifax", storage.config().tz_name.c_str());
+    TEST_ASSERT_EQUAL_INT(destination, storage.config().tz_index);
+    TEST_ASSERT_EQUAL_INT(-240, manager.currentUtcOffsetMinutes());
+    TEST_ASSERT_EQUAL_INT64(1794603600, mockNow());
+    tm local{};
+    TEST_ASSERT_TRUE(manager.getLocalTime(local));
+    TEST_ASSERT_EQUAL_INT(17, local.tm_hour);
+    TEST_ASSERT_FALSE(draft.apply(manager)); // A second Save does not reapply.
+}
+
+void test_timezone_draft_reopening_discards_unsaved_selection() {
+    StorageManager storage;
+    storage.begin();
+    storage.config().tz_name = "Europe/London";
+    TimeManager manager;
+    manager.begin(storage);
+    UiTimeZoneDraft draft;
+    draft.begin(manager);
+    draft.adjust(manager, 1);
+    TEST_ASSERT_TRUE(draft.hasChanges(manager));
+    draft.begin(manager);
+    TEST_ASSERT_FALSE(draft.hasChanges(manager));
+    TEST_ASSERT_EQUAL_STRING("Europe/London", draft.selection(manager).name);
+    TEST_ASSERT_EQUAL_STRING("Europe/London", storage.config().tz_name.c_str());
+}
+
+void test_timezone_draft_wraps_both_directions_without_mutating_active_zone() {
+    StorageManager storage;
+    storage.begin();
+    storage.config().tz_name = kTimeZones[0].name;
+    TimeManager manager;
+    manager.begin(storage);
+    UiTimeZoneDraft draft;
+    draft.begin(manager);
+    draft.adjust(manager, -1);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(TIME_ZONE_COUNT)-1, draft.index(manager));
+    TEST_ASSERT_EQUAL_INT(0, manager.getTimezoneIndex());
+    draft.adjust(manager, 1);
+    TEST_ASSERT_FALSE(draft.hasChanges(manager));
+    draft.adjust(manager, static_cast<int>(TIME_ZONE_COUNT)*3+2);
+    TEST_ASSERT_EQUAL_INT(2, draft.index(manager));
+    TEST_ASSERT_EQUAL_INT(0, manager.getTimezoneIndex());
+}
+
+void test_timezone_draft_save_uses_current_dst_offset_for_selected_zone() {
+    StorageManager storage;
+    storage.begin();
+    storage.config().tz_name = "Europe/London";
+    TimeManager manager;
+    manager.begin(storage);
+    setNowEpoch(1777377600); // April, Atlantic Canada is on daylight time.
+    UiTimeZoneDraft draft;
+    draft.begin(manager);
+    draft.adjust(manager, TimeManager::findTimezoneIndex("America/Moncton")-manager.getTimezoneIndex());
+    TEST_ASSERT_TRUE(draft.apply(manager));
+    TEST_ASSERT_EQUAL_INT(-180, manager.currentUtcOffsetMinutes());
+    TEST_ASSERT_EQUAL_INT64(1777377600, mockNow());
+}
+
+void test_timezone_draft_unsaved_selection_is_not_loaded_by_a_new_manager() {
+    StorageManager storage;
+    storage.begin();
+    storage.config().tz_name = "Europe/London";
+    TimeManager manager;
+    manager.begin(storage);
+    UiTimeZoneDraft draft;
+    draft.begin(manager);
+    draft.adjust(manager, TimeManager::findTimezoneIndex("Australia/Sydney")-manager.getTimezoneIndex());
+    TimeManager after_reopen;
+    after_reopen.begin(storage);
+    TEST_ASSERT_EQUAL_STRING("Europe/London", after_reopen.getTimezone().name);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_time_manager_ntp_uses_default_public_servers_when_custom_server_is_empty);
@@ -361,5 +486,11 @@ int main(int, char **) {
     RUN_TEST(test_time_manager_existing_eastern_zone_reports_offset_at_dst_boundaries);
     RUN_TEST(test_time_manager_utc_offset_handles_date_rollovers_and_fractional_zones);
     RUN_TEST(test_time_manager_preserves_legacy_numeric_zones_after_list_expansion);
+    RUN_TEST(test_timezone_draft_browsing_all_zones_does_not_change_runtime_or_preferences);
+    RUN_TEST(test_timezone_draft_apply_changes_only_the_final_selection_and_keeps_epoch);
+    RUN_TEST(test_timezone_draft_reopening_discards_unsaved_selection);
+    RUN_TEST(test_timezone_draft_wraps_both_directions_without_mutating_active_zone);
+    RUN_TEST(test_timezone_draft_save_uses_current_dst_offset_for_selected_zone);
+    RUN_TEST(test_timezone_draft_unsaved_selection_is_not_loaded_by_a_new_manager);
     return UNITY_END();
 }

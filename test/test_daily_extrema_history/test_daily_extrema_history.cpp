@@ -11,6 +11,8 @@
 #include "config/AppConfig.h"
 #include "drivers/DfrOptionalGasSensor.h"
 #include "modules/DailyExtremaHistory.h"
+#include "modules/StorageManager.h"
+#include "ui/UiTimeZoneDraft.h"
 
 namespace {
 
@@ -1508,6 +1510,53 @@ void test_unreadable_boot_history_does_not_claim_ram_matches_card() {
     TEST_ASSERT_TRUE(storage.history_session_ready);
 }
 
+
+void check_timezone_form_browsing_preserves_daily_history(bool sd_ready) {
+    StorageManager preferences;
+    preferences.begin();
+    preferences.config().tz_name = "Europe/London";
+    TimeManager manager;
+    manager.begin(preferences);
+    setNowEpoch(1794603600); // Nov 13 21:00 UTC; positive-offset zones show Nov 14.
+    FakeDailyStorage sd;
+    sd.ready = sd_ready;
+    DailyExtremaHistory history;
+    history.begin(sd, true);
+    SensorData data;
+    set_basic_data(data, 500, 20.0f, 10.0f);
+    history.update(data, 1000);
+    TEST_ASSERT_EQUAL_UINT32(20261113, history.currentDayKey());
+    const uint32_t original_samples = history.currentSampleCount();
+    UiTimeZoneDraft draft;
+    draft.begin(manager);
+    const uint32_t steps = static_cast<uint32_t>(TIME_ZONE_COUNT) * 2U;
+    for (uint32_t i=0; i<steps; ++i) {
+        draft.adjust(manager, 1);
+        advanceEpoch(1);
+        set_basic_data(data, 600+static_cast<int>(i), 21.0f, 11.0f);
+        history.update(data, 2000+i*1000);
+        TEST_ASSERT_EQUAL_UINT32(20261113, history.currentDayKey());
+        TEST_ASSERT_EQUAL_UINT32(0, history.pendingDayCount());
+        TEST_ASSERT_EQUAL_UINT32(0, history.droppedPendingDayCount());
+        TEST_ASSERT_EQUAL_UINT32(0, sd.prune_count);
+    }
+    TEST_ASSERT_FALSE(draft.hasChanges(manager));
+    TEST_ASSERT_EQUAL_UINT32(original_samples * (steps+1), history.currentSampleCount());
+    String csv;
+    TEST_ASSERT_TRUE(history.currentDayCsv(csv));
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, std::string(csv.c_str()).find("2026-11-13,co2,ppm,500,"));
+    TEST_ASSERT_EQUAL(std::string::npos, std::string(csv.c_str()).find("2026-11-14"));
+    TEST_ASSERT_EQUAL_STRING("Europe/London", preferences.config().tz_name.c_str());
+}
+
+void test_timezone_form_browsing_keeps_all_samples_and_csv_with_sd() {
+    check_timezone_form_browsing_preserves_daily_history(true);
+}
+
+void test_timezone_form_browsing_keeps_all_samples_without_sd() {
+    check_timezone_form_browsing_preserves_daily_history(false);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_unreadable_boot_history_does_not_claim_ram_matches_card);
@@ -1548,5 +1597,7 @@ int main(int, char **) {
     RUN_TEST(test_daily_extrema_pending_day_survives_reboot_and_retries);
     RUN_TEST(test_daily_extrema_replaces_partial_rows_for_same_day);
     RUN_TEST(test_daily_extrema_uses_older_snapshot_when_newest_is_corrupt);
+    RUN_TEST(test_timezone_form_browsing_keeps_all_samples_and_csv_with_sd);
+    RUN_TEST(test_timezone_form_browsing_keeps_all_samples_without_sd);
     return UNITY_END();
 }

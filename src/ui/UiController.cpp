@@ -1935,7 +1935,7 @@ bool UiController::settings_has_unsaved_changes() const {
 }
 
 bool UiController::datetime_has_unsaved_changes() const {
-    return datetime_changed ||
+    return datetime_changed || timezone_draft_.hasChanges(timeManager) ||
            (rtc_detection_overlay_visible() &&
             rtc_detection_pending_mode_ != rtc_detection_saved_mode_);
 }

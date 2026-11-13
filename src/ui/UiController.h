@@ -14,6 +14,7 @@
 #include "core/NetworkCommandQueue.h"
 #include "modules/DisplayThresholds.h"
 #include "ui/UiCo2Workflow.h"
+#include "ui/UiTimeZoneDraft.h"
 #include "ui/UiDeferredUnload.h"
 #include "web/WebUiBridge.h"
 #include <lvgl.h>
@@ -486,6 +487,7 @@ private:
     void hide_all_sensor_info_containers();
     bool settings_has_unsaved_changes() const;
     bool datetime_has_unsaved_changes() const;
+    bool apply_timezone_draft();
     const char *back_button_label(bool has_unsaved_changes) const;
     void sync_back_button_label(lv_obj_t *label, bool has_unsaved_changes);
 
@@ -997,6 +999,7 @@ private:
     int set_month = 1;
     int set_year = 2024;
     bool datetime_changed = false;
+    UiTimeZoneDraft timezone_draft_;
     Config::RtcMode rtc_detection_saved_mode_ = Config::RtcMode::Auto;
     Config::RtcMode rtc_detection_pending_mode_ = Config::RtcMode::Auto;
     bool alert_blink_syncing = false;
