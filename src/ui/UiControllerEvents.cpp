@@ -1981,6 +1981,7 @@ void UiController::on_time_date_event(lv_event_t *e) {
         return;
     }
     timeManager.syncInputsFromSystem(set_hour, set_minute, set_day, set_month, set_year);
+    timezone_draft_.begin(timeManager);
     datetime_changed = false;
     datetime_ui_dirty = true;
     clock_ui_dirty = true;
@@ -2137,6 +2138,7 @@ void UiController::on_datetime_back_event(lv_event_t *e) {
         close_rtc_detection_overlay();
         WebHandlersRequestRestart();
     }
+    apply_timezone_draft();
     if (datetime_changed && !timeManager.isManualLocked(millis())) {
         if (timeManager.setLocalTime(set_year, set_month, set_day, set_hour, set_minute)) {
             LOGI("UI", "datetime auto-applied");
@@ -2177,6 +2179,19 @@ void UiController::on_rtc_detection_ds3231_event(lv_event_t *e) {
     set_rtc_detection_pending_mode(Config::RtcMode::Ds3231);
 }
 
+bool UiController::apply_timezone_draft() {
+    if (!timezone_draft_.apply(timeManager)) return false;
+    // A zone-only save changes the display of the same UTC instant. Do not
+    // reinterpret the old zone's unchanged form fields as a manual clock set.
+    if (!datetime_changed || timeManager.isManualLocked(millis())) {
+        timeManager.syncInputsFromSystem(set_hour, set_minute, set_day, set_month, set_year);
+    }
+    apply_auto_night_now();
+    clock_ui_dirty = true;
+    datetime_ui_dirty = true;
+    return true;
+}
+
 void UiController::on_datetime_apply_event(lv_event_t *e) {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
         return;
@@ -2184,6 +2199,7 @@ void UiController::on_datetime_apply_event(lv_event_t *e) {
     if (timeManager.isManualLocked(millis())) {
         return;
     }
+    apply_timezone_draft();
     if (!timeManager.setLocalTime(set_year, set_month, set_day, set_hour, set_minute)) {
         return;
     }
@@ -2213,10 +2229,7 @@ void UiController::on_tz_plus_event(lv_event_t *e) {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
         return;
     }
-    timeManager.adjustTimezone(1);
-    timeManager.syncInputsFromSystem(set_hour, set_minute, set_day, set_month, set_year);
-    apply_auto_night_now();
-    clock_ui_dirty = true;
+    timezone_draft_.adjust(timeManager, 1);
     datetime_ui_dirty = true;
 }
 
@@ -2224,10 +2237,7 @@ void UiController::on_tz_minus_event(lv_event_t *e) {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
         return;
     }
-    timeManager.adjustTimezone(-1);
-    timeManager.syncInputsFromSystem(set_hour, set_minute, set_day, set_month, set_year);
-    apply_auto_night_now();
-    clock_ui_dirty = true;
+    timezone_draft_.adjust(timeManager, -1);
     datetime_ui_dirty = true;
 }
 
