@@ -35,6 +35,10 @@ public:
         return kTimeZones[index(manager)];
     }
 
+    int utcOffsetMinutes(const TimeManager &manager) const {
+        return manager.previewUtcOffsetMinutes(index(manager));
+    }
+
     bool apply(TimeManager &manager) {
         if (!hasChanges(manager)) return false;
         manager.setTimezoneIndex(index(manager));

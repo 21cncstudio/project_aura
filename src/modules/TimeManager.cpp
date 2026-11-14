@@ -5,6 +5,7 @@
 // Purchase a Commercial License: see COMMERCIAL_LICENSE_SUMMARY.md
 
 #include "modules/TimeManager.h"
+#include "core/TimeZonePreview.h"
 
 #include <ctype.h>
 #include <limits>
@@ -1158,6 +1159,14 @@ int TimeManager::currentUtcOffsetMinutes() const {
     return static_cast<int>(diff_sec / 60L);
 }
 
+int TimeManager::previewUtcOffsetMinutes(int timezone_index) const {
+    if (timezone_index < 0 || timezone_index >= static_cast<int>(TIME_ZONE_COUNT)) timezone_index = 0;
+    const TimeZoneEntry &zone = kTimeZones[timezone_index];
+    const time_t now = nowEpoch();
+    if (now <= Config::TIME_VALID_EPOCH) return zone.offset_min;
+    return TimeZonePreview::offsetMinutes(zone.posix, zone.offset_min, now);
+}
+
 bool TimeManager::isSystemTimeValid() const {
     time_t now = nowEpoch();
     return now > Config::TIME_VALID_EPOCH;
@@ -1259,7 +1268,7 @@ void TimeManager::applyTimezone() {
         tz_index_ = 0;
     }
     const TimeZoneEntry &tz = kTimeZones[tz_index_];
-    char posix_tz[32] = { 0 };
+    char posix_tz[64] = { 0 };
     buildTimezonePosix(tz, posix_tz, sizeof(posix_tz));
     setTimezoneEnv(posix_tz);
     tzset();
@@ -1318,7 +1327,7 @@ bool TimeManager::requestNtpSync() {
     ntp_sync_start_ms_ = millis();
     ntp_last_attempt_ms_ = ntp_sync_start_ms_;
     const TimeZoneEntry &tz = getTimezone();
-    char posix_tz[32] = { 0 };
+    char posix_tz[64] = { 0 };
     buildTimezonePosix(tz, posix_tz, sizeof(posix_tz));
     const bool use_custom_server = ntp_server_pref_.length() > 0;
     LOGI("Time",

@@ -101,13 +101,8 @@ void UiController::update_datetime_ui() {
 
     const TimeZoneEntry &tz = timezone_draft_.selection(timeManager);
     char offset_buf[12];
-    if (timezone_draft_.hasChanges(timeManager)) {
-        // The selected zone has not been applied. Do not pair its name with
-        // the active zone's UTC/DST offset or mutate global TZ for a preview.
-        snprintf(offset_buf, sizeof(offset_buf), "--");
-    } else {
-        TimeManager::formatTzOffset(timeManager.currentUtcOffsetMinutes(), offset_buf, sizeof(offset_buf));
-    }
+    TimeManager::formatTzOffset(timezone_draft_.utcOffsetMinutes(timeManager),
+                                offset_buf, sizeof(offset_buf));
     if (objects.label_tz_offset_value) {
         safe_label_set_text(objects.label_tz_offset_value, offset_buf);
     }

@@ -1532,6 +1532,7 @@ void check_timezone_form_browsing_preserves_daily_history(bool sd_ready) {
     const uint32_t steps = static_cast<uint32_t>(TIME_ZONE_COUNT) * 2U;
     for (uint32_t i=0; i<steps; ++i) {
         draft.adjust(manager, 1);
+        (void)draft.utcOffsetMinutes(manager);
         advanceEpoch(1);
         set_basic_data(data, 600+static_cast<int>(i), 21.0f, 11.0f);
         history.update(data, 2000+i*1000);

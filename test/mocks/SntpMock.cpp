@@ -7,7 +7,7 @@ namespace {
 sntp_sync_status_t g_status = SNTP_SYNC_STATUS_RESET;
 bool g_enabled = false;
 bool g_config_called = false;
-char g_last_tz[32] = {0};
+char g_last_tz[64] = {0};
 char g_last_server1[64] = {0};
 char g_last_server2[64] = {0};
 char g_last_server3[64] = {0};

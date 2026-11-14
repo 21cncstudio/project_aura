@@ -56,6 +56,7 @@ public:
     int getTimezoneIndex() const { return tz_index_; }
     const TimeZoneEntry &getTimezone() const;
     int currentUtcOffsetMinutes() const;
+    int previewUtcOffsetMinutes(int timezone_index) const;
 
     bool isSystemTimeValid() const;
     // Stronger boot-local provenance boundary for decisions that may delete

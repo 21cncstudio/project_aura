@@ -46,7 +46,7 @@ const TimeZoneEntry kTimeZones[] = {
     { "Australia/Sydney", 10 * 60, "AEST-10AEDT,M10.1.0,M4.1.0/3" },
     { "Pacific/Noumea", 11 * 60, nullptr },
     { "Pacific/Auckland", 12 * 60, "NZST-12NZDT,M9.5.0,M4.1.0/3" },
-    { "Pacific/Chatham", 12 * 60 + 45, "CHAST-12:45CHADT,M9.5.0,M4.1.0/3:45" },
+    { "Pacific/Chatham", 12 * 60 + 45, "CHAST-12:45CHADT,M9.5.0/2:45,M4.1.0/3:45" },
     { "Pacific/Tongatapu", 13 * 60, nullptr },
     { "Pacific/Kiritimati", 14 * 60, nullptr }
 };

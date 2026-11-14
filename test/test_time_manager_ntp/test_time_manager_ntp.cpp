@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <string>
 #include "ui/UiTimeZoneDraft.h"
+#include "core/TimeZonePreview.h"
 
 #include "ArduinoMock.h"
 #include "SntpMock.h"
@@ -361,6 +362,7 @@ void test_timezone_draft_browsing_all_zones_does_not_change_runtime_or_preferenc
     bool preview_crossed_midnight = false;
     for (size_t i = 0; i < TIME_ZONE_COUNT * 2; ++i) {
         draft.adjust(manager, 1);
+        (void)draft.utcOffsetMinutes(manager);
         if (std::string(draft.selection(manager).name) == "Australia/Sydney") {
             preview_crossed_midnight = true;
         }
@@ -468,8 +470,134 @@ void test_timezone_draft_unsaved_selection_is_not_loaded_by_a_new_manager() {
     TEST_ASSERT_EQUAL_STRING("Europe/London", after_reopen.getTimezone().name);
 }
 
+void test_timezone_preview_all_catalog_offsets_without_applying_or_saving() {
+    const int winter[] = { -720,-660,-600,-540,-480,-420,-360,-300,-240,-240,-240,-180,-210,-180,-120,-60,0,60,60,120,120,180,210,240,270,300,330,345,360,390,420,480,480,540,630,600,660,660,780,825,780,840 };
+    const int summer[] = { -720,-660,-600,-480,-420,-360,-300,-240,-180,-180,-240,-240,-150,-180,-120,0,60,120,120,180,180,180,210,240,270,300,330,345,360,390,420,480,480,540,570,600,600,660,720,765,780,840 };
+    TEST_ASSERT_EQUAL_UINT(TIME_ZONE_COUNT, sizeof(winter) / sizeof(winter[0]));
+    StorageManager storage;
+    storage.begin();
+    storage.config().tz_name = "Europe/London";
+    TimeManager manager;
+    manager.begin(storage);
+    const int active = manager.getTimezoneIndex();
+    const int saved_index = storage.config().tz_index;
+    const std::string active_posix = getenv("TZ");
+    for (int season = 0; season < 2; ++season) {
+        const time_t epoch = season ? 1784116800 : 1768478400;
+        setNowEpoch(epoch); // 2026 July/January 15, 12:00 UTC.
+        for (size_t i = 0; i < TIME_ZONE_COUNT; ++i) {
+            TEST_ASSERT_EQUAL_INT(season ? summer[i] : winter[i],
+                                  manager.previewUtcOffsetMinutes(static_cast<int>(i)));
+            TEST_ASSERT_EQUAL_INT(active, manager.getTimezoneIndex());
+            TEST_ASSERT_EQUAL_INT(saved_index, storage.config().tz_index);
+            TEST_ASSERT_EQUAL_STRING("Europe/London", storage.config().tz_name.c_str());
+            TEST_ASSERT_EQUAL_STRING(active_posix.c_str(), getenv("TZ"));
+            TEST_ASSERT_EQUAL_INT64(epoch, mockNow());
+        }
+    }
+}
+
+void test_timezone_preview_changes_at_exact_dst_boundary_without_applying() {
+    const struct { const char *zone; time_t transition; int before; int after; } cases[] = {
+        { "America/Halifax", 1772949600, -240, -180 },
+        { "America/Halifax", 1793509200, -180, -240 },
+        { "America/New_York", 1772953200, -300, -240 },
+        { "Europe/London", 1774746000, 0, 60 },
+        { "Europe/London", 1792890000, 60, 0 },
+        { "Australia/Adelaide", 1775320200, 630, 570 },
+        { "Pacific/Chatham", 1790431200, 765, 825 },
+        { "Africa/Cairo", 1793307600, 180, 120 },
+        { "America/Santiago", 1788667200, -240, -180 },
+    };
+    StorageManager storage;
+    storage.begin();
+    storage.config().tz_name = "Europe/London";
+    TimeManager manager;
+    manager.begin(storage);
+    const int active = manager.getTimezoneIndex();
+    const std::string active_posix = getenv("TZ");
+    for (const auto &sample : cases) {
+        const int index = TimeManager::findTimezoneIndex(sample.zone);
+        setNowEpoch(sample.transition - 1);
+        TEST_ASSERT_EQUAL_INT(sample.before, manager.previewUtcOffsetMinutes(index));
+        setNowEpoch(sample.transition);
+        TEST_ASSERT_EQUAL_INT(sample.after, manager.previewUtcOffsetMinutes(index));
+        TEST_ASSERT_EQUAL_INT(active, manager.getTimezoneIndex());
+        TEST_ASSERT_EQUAL_STRING(active_posix.c_str(), getenv("TZ"));
+    }
+}
+
+void test_timezone_draft_formats_selected_offset_before_save() {
+    const struct { const char *zone; const char *display; } cases[] = {
+        { "America/Halifax", "-04:00" },
+        { "America/Moncton", "-04:00" },
+        { "America/Puerto_Rico", "-04:00" },
+        { "Australia/Sydney", "+11:00" },
+        { "Australia/Adelaide", "+10:30" },
+        { "Pacific/Chatham", "+13:45" },
+        { "Asia/Kathmandu", "+05:45" },
+    };
+    StorageManager storage;
+    storage.begin();
+    storage.config().tz_name = "Europe/London";
+    TimeManager manager;
+    manager.begin(storage);
+    setNowEpoch(1794657600); // 2026-11-14 12:00 UTC.
+    const int active = manager.getTimezoneIndex();
+    const std::string active_posix = getenv("TZ");
+    UiTimeZoneDraft draft;
+    draft.begin(manager);
+    for (const auto &sample : cases) {
+        draft.adjust(manager, TimeManager::findTimezoneIndex(sample.zone) - draft.index(manager));
+        char display[12] = {};
+        TimeManager::formatTzOffset(draft.utcOffsetMinutes(manager), display, sizeof(display));
+        TEST_ASSERT_EQUAL_STRING(sample.display, display);
+        TEST_ASSERT_EQUAL_INT(active, manager.getTimezoneIndex());
+        TEST_ASSERT_EQUAL_STRING("Europe/London", storage.config().tz_name.c_str());
+        TEST_ASSERT_EQUAL_STRING(active_posix.c_str(), getenv("TZ"));
+        tm local = {};
+        TEST_ASSERT_TRUE(manager.getLocalTime(local));
+        TEST_ASSERT_EQUAL_INT(14, local.tm_mday);
+        TEST_ASSERT_EQUAL_INT(12, local.tm_hour);
+    }
+}
+
+void test_timezone_preview_clock_unset_and_invalid_rules_have_safe_fallback() {
+    StorageManager storage;
+    storage.begin();
+    storage.config().tz_name = "Europe/London";
+    TimeManager manager;
+    manager.begin(storage);
+    setNowEpoch(0);
+    TEST_ASSERT_EQUAL_INT(600, manager.previewUtcOffsetMinutes(TimeManager::findTimezoneIndex("Australia/Sydney")));
+    TEST_ASSERT_EQUAL_INT(-720, manager.previewUtcOffsetMinutes(-1));
+    const char *bad[] = { "", "GMT", "A0", "GMT999999999999999", "GMT0BST,M13.1.0,M10.1.0", "GMT0BST,M3.1.0/2:99,M10.1.0", "GMT0BST,M3.1.0" };
+    for (const char *rule : bad) TEST_ASSERT_EQUAL_INT(345, TimeZonePreview::offsetMinutes(rule, 345, 1794657600));
+    TEST_ASSERT_EQUAL_INT(345, TimeZonePreview::offsetMinutes(nullptr, 345, 1794657600));
+}
+
+void test_timezone_catalog_rules_reach_system_and_ntp_without_truncation() {
+    for (size_t i = 0; i < TIME_ZONE_COUNT; ++i) {
+        if (!kTimeZones[i].posix) continue;
+        StorageManager storage;
+        storage.begin();
+        storage.config().tz_name = kTimeZones[i].name;
+        TimeManager manager;
+        manager.begin(storage);
+        TEST_ASSERT_EQUAL_STRING(kTimeZones[i].posix, getenv("TZ"));
+        TEST_ASSERT_TRUE(manager.updateWifiState(true, true));
+        TEST_ASSERT_EQUAL_STRING(kTimeZones[i].posix, SntpMock::lastTimezone());
+    }
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_timezone_catalog_rules_reach_system_and_ntp_without_truncation);
+    RUN_TEST(test_timezone_preview_all_catalog_offsets_without_applying_or_saving);
+    RUN_TEST(test_timezone_preview_changes_at_exact_dst_boundary_without_applying);
+    RUN_TEST(test_timezone_draft_formats_selected_offset_before_save);
+    RUN_TEST(test_timezone_preview_clock_unset_and_invalid_rules_have_safe_fallback);
+
     RUN_TEST(test_time_manager_ntp_uses_default_public_servers_when_custom_server_is_empty);
     RUN_TEST(test_time_manager_ntp_uses_custom_server_when_configured);
     RUN_TEST(test_time_manager_set_ntp_server_pref_restarts_sync_with_new_server);
