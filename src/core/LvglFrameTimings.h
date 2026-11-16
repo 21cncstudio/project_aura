@@ -16,6 +16,22 @@ struct Record {
     bool valid = false;
     uint64_t time(Stage s) const { return us[static_cast<size_t>(s)]; }
 };
+// Keep exceptional timing evidence without evicting the 64-entry recent log.
+// This only gates informational profiling; lock/driver fault alerts are separate.
+class ReportPolicy {
+public:
+    bool shouldReport(const Record &record) {
+        if (record.valid && record.total_us < 500000) return false;
+        if (reported_ && record.start_us - last_report_us_ < 60000000) return false;
+        reported_ = true;
+        last_report_us_ = record.start_us;
+        return true;
+    }
+private:
+    uint64_t last_report_us_ = 0;
+    bool reported_ = false;
+};
+
 // One serialized writer. Exclusive elapsed time (including preemption), not CPU
 // runtime. Nested driver/VSYNC time is excluded from Draw and Flush buckets.
 // No heap, locks, log output or platform clock in this accounting helper.

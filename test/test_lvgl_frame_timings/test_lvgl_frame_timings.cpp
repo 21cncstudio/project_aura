@@ -59,6 +59,29 @@ void test_backwards_clock_or_stack_overflow_does_not_publish_valid_data() {
     r.begin(100);for(int i=0;i<9;++i)r.enter(Stage::Sync,101+i);
     TEST_ASSERT_FALSE(r.finish(120).valid);
 }
+void test_normal_frames_do_not_evict_recent_logs() {
+    ReportPolicy policy; Record r{}; r.valid=true;
+    for(uint64_t i=0;i<1000;++i) {
+        r.start_us=i*400000; r.total_us=499999;
+        TEST_ASSERT_FALSE(policy.shouldReport(r));
+    }
+    r.total_us=500000; TEST_ASSERT_TRUE(policy.shouldReport(r));
+}
+void test_slow_frames_are_bounded_without_sliding_deadline() {
+    ReportPolicy policy; Record r{};r.valid=true;r.total_us=600000;
+    TEST_ASSERT_TRUE(policy.shouldReport(r));
+    for(uint64_t i=1;i<60;++i) {
+        r.start_us=i*1000000;TEST_ASSERT_FALSE(policy.shouldReport(r));
+    }
+    r.start_us=60000000;TEST_ASSERT_TRUE(policy.shouldReport(r));
+    r.start_us=60000001;TEST_ASSERT_FALSE(policy.shouldReport(r));
+}
+void test_invalid_accounting_is_reported_and_64_bit_uptime_is_supported() {
+    ReportPolicy policy; Record r{};r.start_us=UINT64_C(0x100000000)*1000;
+    TEST_ASSERT_TRUE(policy.shouldReport(r));
+    r.start_us+=59999999;TEST_ASSERT_FALSE(policy.shouldReport(r));
+    ++r.start_us;TEST_ASSERT_TRUE(policy.shouldReport(r));
+}
 int main(int,char**) {UNITY_BEGIN();
  RUN_TEST(test_exclusive_nested_frame_accounts_every_microsecond_once);
  RUN_TEST(test_multiple_flushes_remain_in_one_handler_record);
@@ -66,4 +89,7 @@ int main(int,char**) {UNITY_BEGIN();
  RUN_TEST(test_unbalanced_events_are_invalid_and_next_handler_recovers);
  RUN_TEST(test_64_bit_clock_and_preemption_sized_intervals_are_retained);
  RUN_TEST(test_backwards_clock_or_stack_overflow_does_not_publish_valid_data);
+ RUN_TEST(test_normal_frames_do_not_evict_recent_logs);
+ RUN_TEST(test_slow_frames_are_bounded_without_sliding_deadline);
+ RUN_TEST(test_invalid_accounting_is_reported_and_64_bit_uptime_is_supported);
  return UNITY_END();}

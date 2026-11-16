@@ -117,7 +117,7 @@ static LvglLockDiagnostics::PhaseTracker lvgl_diag_phase;
 static LvglFrameTimings::Recorder lvgl_frame_recorder;
 static lv_obj_t *lvgl_profile_last_screen = nullptr;
 static uint32_t lvgl_profile_sequence = 0;
-static uint8_t lvgl_profile_screen_budget = 0;
+static LvglFrameTimings::ReportPolicy lvgl_frame_report_policy;
 static bool lvgl_profile_screen_changed = false;
 class FrameStageScope {
 public:
@@ -141,7 +141,6 @@ static void lvgl_frame_event(lv_event_t *event) {
             static_cast<lv_display_t *>(lv_event_get_target(event)));
         if (screen != lvgl_profile_last_screen) {
             lvgl_profile_last_screen = screen;
-            lvgl_profile_screen_budget = 4;
             lvgl_profile_screen_changed = true;
         }
         lvgl_frame_recorder.enter(Stage::Prepare, esp_timer_get_time());
@@ -2062,10 +2061,7 @@ static void lvgl_port_task(void *arg)
 #if AURA_NATIVE_ROTATION
                 frame_timing = lvgl_frame_recorder.finish(esp_timer_get_time());
                 changed_screen = lvgl_profile_screen_changed;
-                report_frame = frame_timing.total_us >= 100000 ||
-                    (frame_timing.renders && lvgl_profile_screen_budget);
-                if (frame_timing.renders && lvgl_profile_screen_budget)
-                    --lvgl_profile_screen_budget;
+                report_frame = lvgl_frame_report_policy.shouldReport(frame_timing);
 #endif
             } else {
                 task_delay_ms = LVGL_PORT_TASK_MIN_DELAY_MS;
