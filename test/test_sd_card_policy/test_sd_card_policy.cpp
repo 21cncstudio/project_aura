@@ -67,6 +67,24 @@ void test_filesystem_failure_requires_manual_retry() {
     TEST_ASSERT_TRUE(policy.start(300002));
 }
 
+void test_optional_absence_is_idle_and_manually_reconnectable() {
+    SdCardPolicy::Recovery policy;
+    policy.mountResult(false, true, 0, true);
+    TEST_ASSERT_FALSE(policy.pending());
+    TEST_ASSERT_FALSE(policy.blocked());
+    TEST_ASSERT_FALSE(policy.start(300000));
+    TEST_ASSERT_EQUAL_UINT32(0, policy.attempts());
+    policy.request(300001);
+    TEST_ASSERT_TRUE(policy.start(300001));
+    policy.mountResult(false, true, 300001, true);
+    TEST_ASSERT_FALSE(policy.pending());
+    TEST_ASSERT_FALSE(policy.blocked());
+    policy.request(300002);
+    TEST_ASSERT_TRUE(policy.start(300002));
+    policy.mountResult(true, false, 300002);
+    TEST_ASSERT_EQUAL_UINT32(1, policy.successes());
+}
+
 void test_success_between_io_errors_prevents_recovery() {
     SdCardPolicy::Recovery policy;
     policy.ioFailure(DailyStorageFailureKind::Io, 0);
@@ -99,5 +117,6 @@ int main(int, char **) {
     RUN_TEST(test_filesystem_failure_requires_manual_retry);
     RUN_TEST(test_reconnect_never_overwrites_another_cards_history);
     RUN_TEST(test_success_between_io_errors_prevents_recovery);
+    RUN_TEST(test_optional_absence_is_idle_and_manually_reconnectable);
     return UNITY_END();
 }

@@ -766,7 +766,7 @@ WebUiBridge::ApplyResult UiController::applyThemePreviewBridge(
     if (!controller->lvgl_ready) {
         return finalize(false, 503, "LVGL unavailable");
     }
-    if (!lvgl_port_lock(UI_LVGL_LOCK_TIMEOUT_MS)) {
+    if (!lvgl_port_lock_named(UI_LVGL_LOCK_TIMEOUT_MS, __func__)) {
         return finalize(false, 503, "LVGL unavailable");
     }
 
@@ -929,7 +929,7 @@ bool UiController::begin() {
     if (!lvgl_ready) {
         return false;
     }
-    if (!lvgl_port_lock(UI_LVGL_STARTUP_LOCK_TIMEOUT_MS)) {
+    if (!lvgl_port_lock_named(UI_LVGL_STARTUP_LOCK_TIMEOUT_MS, __func__)) {
         LOGE("UI", "LVGL lock timed out in begin after %d ms", UI_LVGL_STARTUP_LOCK_TIMEOUT_MS);
         return false;
     }
@@ -1117,7 +1117,7 @@ bool UiController::webSetBacklight(bool enabled) {
     }
 
     const bool lock_required = lvgl_ready;
-    if (lock_required && !lvgl_port_lock(UI_LVGL_LOCK_TIMEOUT_MS)) {
+    if (lock_required && !lvgl_port_lock_named(UI_LVGL_LOCK_TIMEOUT_MS, __func__)) {
         LOGW("UI", "LVGL lock timed out while applying web backlight command");
         return false;
     }
@@ -1272,7 +1272,7 @@ void UiController::apply_pending_screen_now_from_web() {
     if (!lvgl_ready || pending_screen_id == 0) {
         return;
     }
-    if (!lvgl_port_lock(UI_LVGL_LOCK_TIMEOUT_MS)) {
+    if (!lvgl_port_lock_named(UI_LVGL_LOCK_TIMEOUT_MS, __func__)) {
         LOGW("UI", "LVGL lock timeout while switching web-requested screen (pending=%d)",
              pending_screen_id);
         return;
@@ -1494,7 +1494,7 @@ bool UiController::quiesceLvglAndAbortBacklightWake() {
         lvgl_port_display_task_fail_stopped();
     if (!lvgl_task_paused && lvgl_task_active &&
         !terminal_display_fail_stop) {
-        lvgl_mutex_held = lvgl_port_lock(UI_LVGL_LOCK_TIMEOUT_MS);
+        lvgl_mutex_held = lvgl_port_lock_named(UI_LVGL_LOCK_TIMEOUT_MS, __func__);
         if (!lvgl_mutex_held) {
             // The display task may have entered its terminal self-suspend
             // while this owner was waiting. That acknowledgement is an
@@ -1611,7 +1611,7 @@ void UiController::poll(uint32_t now) {
         // advance the guarded state machine. In particular, do not run
         // auto-night persistence, MQTT commands, diagnostics or UI updates
         // while the post-drain quiet interval is being measured.
-        if (!lvgl_port_lock(UI_LVGL_LOCK_TIMEOUT_MS)) {
+        if (!lvgl_port_lock_named(UI_LVGL_LOCK_TIMEOUT_MS, __func__)) {
             if (lvgl_lock_fail_streak != 0xFFFFu) {
                 ++lvgl_lock_fail_streak;
             }
@@ -1866,7 +1866,7 @@ void UiController::poll(uint32_t now) {
         data_dirty = true;
     }
 
-    if (!lvgl_port_lock(UI_LVGL_LOCK_TIMEOUT_MS)) {
+    if (!lvgl_port_lock_named(UI_LVGL_LOCK_TIMEOUT_MS, __func__)) {
         if (lvgl_lock_fail_streak != 0xFFFFu) {
             ++lvgl_lock_fail_streak;
         }
@@ -2763,7 +2763,7 @@ void UiController::set_night_mode_state(bool enabled, bool save_pref) {
     }
 
     // Theme/style updates must be serialized with LVGL rendering.
-    if (!lvgl_port_lock(UI_LVGL_LOCK_TIMEOUT_MS)) {
+    if (!lvgl_port_lock_named(UI_LVGL_LOCK_TIMEOUT_MS, __func__)) {
         LOGE("UI", "LVGL lock timed out in set_night_mode_state");
         return;
     }

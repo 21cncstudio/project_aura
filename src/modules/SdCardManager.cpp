@@ -339,7 +339,9 @@ bool SdCardManager::begin(esp_panel::board::Board *board) {
     const bool ok = mountLocked();
     initial_mount_ = false;
     lockStatus();
-    recovery_.mountResult(ok, mount_retryable_, millis());
+    recovery_.mountResult(ok, mount_retryable_, millis(),
+                          !ok && state_ == SdCardPolicy::State::NotDetected &&
+                              !have_card_identity_ && !cleanup_failed_);
     io_blocked_.store(!ok);
     unlockStatus();
     unlock();
@@ -357,7 +359,8 @@ bool SdCardManager::mountLocked() {
     mounted_.store(ok);
     mount_retryable_ = !ok;
     if (!ok) {
-        setState(SdCardPolicy::State::NotDetected);
+        setState(have_card_identity_ ? SdCardPolicy::State::Fault
+                                    : SdCardPolicy::State::NotDetected);
         return false;
     }
     const uint32_t serial = test_backend_.card_serial
@@ -446,7 +449,8 @@ bool SdCardManager::mountLocked() {
         }
 
         const SdCardPolicy::MountOutcome outcome =
-            (err == ESP_ERR_TIMEOUT) ? SdCardPolicy::MountOutcome::NoResponse
+            (err == ESP_ERR_TIMEOUT && !have_card_identity_)
+                ? SdCardPolicy::MountOutcome::NoResponse
                                      : SdCardPolicy::MountOutcome::Error;
         const SdCardPolicy::State state = SdCardPolicy::stateForMountOutcome(outcome);
         if (SdCardPolicy::isFault(state)) {
@@ -454,7 +458,7 @@ bool SdCardManager::mountLocked() {
             LOGW("SD", "mount failed: %s", esp_err_to_name(err));
         } else {
             setState(state);
-            LOGI("SD", "optional card not detected; continuing without SD storage");
+            LOGI("SD", "optional card not detected; use Reconnect after inserting a card");
         }
         return false;
     }
@@ -637,7 +641,9 @@ void SdCardManager::recover() {
     mount_retryable_ = false;
     const bool ok = unmountLocked() && mountLocked();
     lockStatus();
-    recovery_.mountResult(ok, !cleanup_failed_ && mount_retryable_, millis());
+    recovery_.mountResult(ok, !cleanup_failed_ && mount_retryable_, millis(),
+                          !ok && state_ == SdCardPolicy::State::NotDetected &&
+                              !have_card_identity_ && !cleanup_failed_);
     if (ok) {
         write_verification_pending_ = true;
         recovered_.store(true);

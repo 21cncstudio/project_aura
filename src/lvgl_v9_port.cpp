@@ -17,6 +17,7 @@
 #include "core/BootState.h"
 #include "core/Gt911RuntimePolicy.h"
 #include "core/LvglLockDiagnostics.h"
+#include "core/Logger.h"
 #include "core/LvglWaitPolicy.h"
 #include "core/RotatedFramebufferPolicy.h"
 #include "core/ScreenOnTouchPolicy.h"
@@ -110,6 +111,7 @@ static volatile uint32_t lvgl_diag_framebuffer_ownership_violation_count = 0;
 static lvgl_port_refresh_callback_semantics_t lvgl_refresh_callback_semantics =
     LVGL_PORT_REFRESH_CALLBACK_UNKNOWN;
 static LvglLockDiagnostics::Counters lvgl_diag_lock_counts;
+static LvglLockDiagnostics::PhaseTracker lvgl_diag_phase;
 static volatile uint32_t lvgl_diag_touch_read_error_count = 0;
 static std::atomic<uint32_t> lvgl_diag_touch_status_read_count{0};
 static std::atomic<uint32_t> lvgl_diag_touch_full_read_count{0};
@@ -1205,6 +1207,8 @@ static void lvgl_log_print_cb(lv_log_level_t, const char *buf)
 
 static void flush_callback(lv_display_t *drv, const lv_area_t *, uint8_t *color_map)
 {
+    LvglLockDiagnostics::PhaseTracker::Scope phase(
+        lvgl_diag_phase, LvglLockDiagnostics::Phase::Flush);
     lvgl_flush_in_progress = true;
     lvgl_diag_mark_flush();
     LCD *lcd = static_cast<LCD *>(lv_display_get_user_data(drv));
@@ -1337,6 +1341,8 @@ static lv_display_t *display_init(LCD *lcd, bool initial_flip_180)
 
 static void touchpad_read(lv_indev_t *indev_drv, lv_indev_data_t *data)
 {
+    LvglLockDiagnostics::PhaseTracker::Scope phase(
+        lvgl_diag_phase, LvglLockDiagnostics::Phase::Touch);
     SharedI2cRuntimeGate::Gate::Access access =
         lvgl_touch_i2c_runtime_gate.acquire();
     if (!access) {
@@ -1973,6 +1979,8 @@ static void lvgl_port_task(void *arg)
             // callbacks receives a full quiet interval after the callback and
             // mutex release.
             if (handler_activity || post_wake_render) {
+                LvglLockDiagnostics::PhaseTracker::Scope phase(
+                    lvgl_diag_phase, LvglLockDiagnostics::Phase::Timer);
                 lvgl_diag_mark_timer_handler();
                 task_delay_ms = lv_timer_handler();
             } else {
@@ -2237,25 +2245,51 @@ bool lvgl_port_init(LCD *lcd, Touch *tp, bool initial_flip_180)
     return true;
 }
 
-static bool lvgl_port_lock_for(int timeout_ms, LvglLockDiagnostics::Purpose purpose)
+static bool lvgl_port_lock_for(int timeout_ms, LvglLockDiagnostics::Purpose purpose,
+                               const char *site)
 {
     ESP_UTILS_CHECK_NULL_RETURN(lvgl_mux, false, "LVGL mutex is not initialized");
 
     const TickType_t timeout_ticks = (timeout_ms < 0) ? portMAX_DELAY : pdMS_TO_TICKS(timeout_ms);
+    const int64_t started_us = esp_timer_get_time();
     const bool locked = (xSemaphoreTakeRecursive(lvgl_mux, timeout_ticks) == pdTRUE);
-    return lvgl_diag_lock_counts.recordAttempt(purpose, locked);
+    lvgl_diag_lock_counts.recordAttempt(purpose, locked);
+    if (!locked && purpose == LvglLockDiagnostics::Purpose::Runtime) {
+        const uint32_t waited_ms = static_cast<uint32_t>(
+            (esp_timer_get_time() - started_us) / 1000);
+        // Observe the owner AFTER the wait, without walking another task's
+        // name/stack or inferring that it held the lock for the entire wait.
+        const TaskHandle_t owner = xSemaphoreGetMutexHolder(lvgl_mux);
+        const auto phase = lvgl_diag_phase.snapshot();
+        const uint32_t handler_age_ms = get_rtos_ms() - lvgl_diag_timer_handler_last_ms;
+        const bool stable_owner = owner == xSemaphoreGetMutexHolder(lvgl_mux);
+        const bool renderer = stable_owner && owner && owner == lvgl_task_handle;
+        const char *owner_name = !stable_owner ? "changed" :
+            !owner ? "none" : renderer ? "lvgl" : "other";
+        LOGW("LVGL", "lock timeout: site=%s task=%s wait=%lu/%d ms owner_now=%s phase_now=%s handler_age=%lu ms",
+             site ? site : "runtime", pcTaskGetName(nullptr),
+             static_cast<unsigned long>(waited_ms), timeout_ms, owner_name,
+             renderer ? LvglLockDiagnostics::phaseName(phase) : "unknown",
+             static_cast<unsigned long>(handler_age_ms));
+    }
+    return locked;
 }
 
 bool lvgl_port_lock(int timeout_ms)
 {
-    return lvgl_port_lock_for(timeout_ms, LvglLockDiagnostics::Purpose::Runtime);
+    return lvgl_port_lock_named(timeout_ms, "runtime");
+}
+
+bool lvgl_port_lock_named(int timeout_ms, const char *site)
+{
+    return lvgl_port_lock_for(timeout_ms, LvglLockDiagnostics::Purpose::Runtime, site);
 }
 
 bool lvgl_port_lock_startup_logo(int timeout_ms)
 {
     // This explicit call site distinguishes bounded logo retries from normal
     // callers. No global startup phase suppresses failures on other tasks.
-    return lvgl_port_lock_for(timeout_ms, LvglLockDiagnostics::Purpose::StartupLogo);
+    return lvgl_port_lock_for(timeout_ms, LvglLockDiagnostics::Purpose::StartupLogo, "boot_logo");
 }
 
 bool lvgl_port_unlock(void)

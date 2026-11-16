@@ -56,8 +56,32 @@ void test_snapshot_does_not_consume_pending_failures() {
     TEST_ASSERT_EQUAL_UINT32(first.runtime_failures, second.runtime_failures);
 }
 
+void test_nested_phases_restore_the_enclosing_handler() {
+    LvglLockDiagnostics::PhaseTracker tracker;
+    using Scope = LvglLockDiagnostics::PhaseTracker::Scope;
+    using Phase = LvglLockDiagnostics::Phase;
+    TEST_ASSERT_EQUAL_STRING("idle", LvglLockDiagnostics::phaseName(tracker.snapshot()));
+    {
+        Scope timer(tracker, Phase::Timer);
+        {
+            Scope touch(tracker, Phase::Touch);
+            TEST_ASSERT_EQUAL_STRING("touch", LvglLockDiagnostics::phaseName(tracker.snapshot()));
+        }
+        TEST_ASSERT_EQUAL_STRING("timer", LvglLockDiagnostics::phaseName(tracker.snapshot()));
+        auto callback = [&] {
+            Scope flush(tracker, Phase::Flush);
+            TEST_ASSERT_EQUAL_STRING("flush", LvglLockDiagnostics::phaseName(tracker.snapshot()));
+            return; // Early callback exits must restore the outer phase too.
+        };
+        callback();
+        TEST_ASSERT_EQUAL_STRING("timer", LvglLockDiagnostics::phaseName(tracker.snapshot()));
+    }
+    TEST_ASSERT_EQUAL_STRING("idle", LvglLockDiagnostics::phaseName(tracker.snapshot()));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_nested_phases_restore_the_enclosing_handler);
     RUN_TEST(test_logo_retries_do_not_report_runtime_failures);
     RUN_TEST(test_runtime_failure_during_logo_wait_is_not_hidden);
     RUN_TEST(test_later_runtime_failure_preserves_both_histories);

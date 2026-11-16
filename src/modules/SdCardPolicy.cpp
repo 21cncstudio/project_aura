@@ -79,15 +79,15 @@ void Recovery::defer(uint32_t now) {
     schedule(now, 1000);
 }
 
-void Recovery::mountResult(bool ok, bool retryable, uint32_t now) {
+void Recovery::mountResult(bool ok, bool retryable, uint32_t now, bool optional_absent) {
     if (ok && active_) ++successes_;
     active_ = false;
     pending_ = false;
-    blocked_ = !ok && !retryable;
+    blocked_ = !ok && !retryable && !optional_absent;
     io_failures_ = 0;
     if (ok) {
         mount_failures_ = 0;
-    } else if (retryable) {
+    } else if (retryable && !optional_absent) {
         if (mount_failures_ < 4) ++mount_failures_;
         const uint32_t delays[] = {5000, 30000, 60000, 300000};
         schedule(now, delays[mount_failures_ - 1]);

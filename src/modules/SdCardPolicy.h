@@ -37,7 +37,9 @@ public:
     void cancelPending() { pending_ = false; }
     bool start(uint32_t now);
     void defer(uint32_t now); // A file is still open, or task allocation failed.
-    void mountResult(bool ok, bool retryable, uint32_t now);
+    // An optional card that has never responded stays idle, not fault-blocked.
+    void mountResult(bool ok, bool retryable, uint32_t now,
+                     bool optional_absent = false);
     uint32_t remainingMs(uint32_t now) const;
     bool pending() const { return pending_; }
     bool active() const { return active_; }
