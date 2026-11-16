@@ -59,7 +59,7 @@ def main():
     if errors: print('\n'.join(errors[:3])); return 1
     rsp=out/'objects.rsp'; rsp.write_text('\n'.join('"'+s.as_posix()+'"' for src,(s,_) in zip(sources,results) if src.name!='canvas_cleanup.cpp'),encoding='utf-8')
     exe=out/'probe.exe'
-    r=subprocess.run([cxx,'@'+str(rsp),'-Wl,--wrap=lv_draw_rotate','-Wl,--wrap=lv_draw_layer_alloc_buf','-Wl,--wrap=lv_display_sync_ready','-o',str(exe),'-lm'],capture_output=True,text=True,timeout=120)
+    r=subprocess.run([cxx,'@'+str(rsp),'-Wl,--wrap=lv_draw_rotate','-Wl,--wrap=lv_draw_sw_blend_color_to_rgb565','-Wl,--wrap=lv_draw_sw_blend_image_to_rgb565','-Wl,--wrap=lv_draw_layer_alloc_buf','-Wl,--wrap=lv_display_sync_ready','-o',str(exe),'-lm'],capture_output=True,text=True,timeout=120)
     (out/'link.log').write_text(r.stdout+r.stderr,encoding='utf-8')
     if r.returncode: print(r.stdout+r.stderr); return r.returncode
     cleanup_rsp=out/'cleanup-objects.rsp'

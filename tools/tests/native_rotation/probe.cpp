@@ -106,8 +106,23 @@ static void ppm(const char *name,const uint16_t *p) {
     }
     std::fclose(f);
 }
+static uint64_t fill_calls=0, fill_pixels=0, image_calls=0, image_pixels=0;
+extern "C" void __real_lv_draw_sw_blend_color_to_rgb565(lv_draw_sw_blend_fill_dsc_t *);
+extern "C" void __wrap_lv_draw_sw_blend_color_to_rgb565(lv_draw_sw_blend_fill_dsc_t *d) {
+    ++fill_calls;fill_pixels+=d->dest_w*d->dest_h;
+    __real_lv_draw_sw_blend_color_to_rgb565(d);
+}
+extern "C" void __real_lv_draw_sw_blend_image_to_rgb565(lv_draw_sw_blend_image_dsc_t *);
+extern "C" void __wrap_lv_draw_sw_blend_image_to_rgb565(lv_draw_sw_blend_image_dsc_t *d) {
+    ++image_calls;image_pixels+=d->dest_w*d->dest_h;
+    __real_lv_draw_sw_blend_image_to_rgb565(d);
+}
+
 static void frame(lv_display_t *d,const char *name) {
-    lv_refr_now(d); guards(); check(presented,"nothing presented");
+    fill_calls=fill_pixels=image_calls=image_pixels=0;
+    lv_refr_now(d);
+    std::printf("BLENDS case=%s fill_calls=%llu fill_pixels=%llu image_calls=%llu image_pixels=%llu\n",name,(unsigned long long)fill_calls,(unsigned long long)fill_pixels,(unsigned long long)image_calls,(unsigned long long)image_pixels);
+    guards(); check(presented,"nothing presented");
     std::vector<uint16_t> actual(N), expected(N), rotated(N);
     for(int y=0;y<H;y++) std::memcpy(actual.data()+y*W,presented+y*stride/2,W*2);
     if(!native) check(std::fwrite(actual.data(),2,N,reference_file)==N,"reference write failed");
@@ -135,6 +150,57 @@ static void log_message(lv_log_level_t level,const char *message) {
     std::fputs(message,stderr);
     if(level>=LV_LOG_LEVEL_WARN && !std::strstr(message,"Deprecated:")) std::abort();
 }
+// Compare clipped masked fills directly against the pinned stock span kernel.
+// This exercises chunk edges, arbitrary backgrounds, stride and opacity rounding.
+static void masked_fill_cases(lv_display_t *d) {
+    if(!native) return;
+    auto *draw=lv_display_get_buf_active(d);
+    auto *actual=reinterpret_cast<uint16_t *>(draw->data);
+    lv_layer_t layer{}; layer.draw_buf=draw;
+    layer.buf_area={0,0,W-1,H-1}; layer.color_format=LV_COLOR_FORMAT_RGB565;
+    lv_draw_task_t task{}; task.target_layer=&layer;
+    std::vector<uint16_t> expected(N);
+    unsigned cases=0;
+    for(int width : {1,2,31,63,64,65,127,129,737}) {
+        for(int opa : {0,1,2,63,127,128,252,253,254,255}) {
+            for(int clipped : {0,1}) {
+                lv_area_t area{17,21,17+width-1,25};
+                task.clip_area=area;
+                if(clipped && width>2) {++task.clip_area.x1;--task.clip_area.x2;}
+                if(clipped) {++task.clip_area.y1;--task.clip_area.y2;}
+                const int mask_stride=width+7;
+                std::vector<uint8_t> mask(mask_stride*5,0xa7);
+                for(int y=0;y<5;y++) for(int x=0;x<width;x++) mask[y*mask_stride+x]=(x*37+y*71)%256;
+                for(int y=0;y<H;y++) for(int x=0;x<W;x++) {
+                    auto value=static_cast<uint16_t>((x*19+y*31)^0x93c7);
+                    actual[y*stride/2+x]=value;
+                    const int lx=angle==180?W-1-x:x,ly=angle==180?H-1-y:y;
+                    expected[ly*W+lx]=value;
+                }
+                const auto a=task.clip_area;
+                lv_draw_sw_blend_fill_dsc_t ref{};
+                ref.dest_buf=expected.data()+a.y1*W+a.x1;
+                ref.dest_w=a.x2-a.x1+1;ref.dest_h=a.y2-a.y1+1;ref.dest_stride=W*2;
+                ref.color=lv_color_hex(0xc87329);ref.opa=opa;
+                ref.mask_buf=mask.data()+(a.y1-area.y1)*mask_stride+a.x1-area.x1;
+                ref.mask_stride=mask_stride;
+                lv_draw_sw_blend_color_to_rgb565(&ref);
+                lv_draw_sw_blend_dsc_t candidate{};
+                candidate.blend_area=&area;candidate.color=ref.color;candidate.opa=opa;
+                candidate.mask_buf=mask.data();candidate.mask_area=&area;candidate.mask_stride=mask_stride;
+                candidate.mask_res=LV_DRAW_SW_MASK_RES_CHANGED;
+                lv_draw_sw_get_blend_handler(LV_COLOR_FORMAT_RGB565)(&task,&candidate);
+                for(int y=0;y<H;y++) for(int x=0;x<W;x++) {
+                    const int px=angle==180?W-1-x:x,py=angle==180?H-1-y:y;
+                    check(actual[py*stride/2+px]==expected[y*W+x],"masked fill differs from stock LVGL");
+                }
+                guards();++cases;
+            }
+        }
+    }
+    std::printf("Masked stock-kernel differential: PASS cases=%u\n",cases);
+}
+
 int main(int argc,char **argv) {
     if(argc!=6) return 1;
     native=std::string(argv[1])!="reference";
@@ -173,6 +239,7 @@ int main(int argc,char **argv) {
         if(bad_sync) lv_display_set_sync_cb(d,sync); // Deliberately wrong mapping control.
 
     }
+    masked_fill_cases(d);
     create_screens();
     lv_obj_t *screens[]={objects.page_boot_logo,objects.page_boot_diag,objects.page_main_pro,objects.page_settings,
         objects.page_wifi,objects.page_theme,objects.page_clock,objects.page_co2_calib,objects.page_auto_night_mode,
