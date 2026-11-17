@@ -969,6 +969,10 @@ bool AuraNetworkManager::enterpriseSettingsReadyForConnect() const {
 }
 
 bool AuraNetworkManager::beginStaConnect(int32_t channel, const uint8_t *bssid) {
+    // Compare every matching AP before connecting (including Enterprise).
+    // FAST_SCAN stops at the first SSID match and ignores RSSI sorting.
+    WiFi.STA.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+    WiFi.STA.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
     if (wifi_auth_mode_ != Config::WifiAuthMode::Enterprise) {
         clear_sta_enterprise_state();
         // startSta has already started and verified the STA interface. Use the

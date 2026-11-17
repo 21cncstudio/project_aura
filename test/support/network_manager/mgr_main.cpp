@@ -42,6 +42,12 @@ MockWiFi WiFi;
 MockMdns MDNS;
 static void (*wifi_callback)(arduino_event_id_t, arduino_event_info_t) = nullptr;
 
+struct StaConnectObservation {
+    wifi_scan_method_t scan_method;
+    wifi_sort_method_t sort_method;
+    bool enterprise;
+    wpa2_auth_method_t eap_method;
+};
 struct Mock {
     std::mutex m;
     std::vector<std::string> ops;
@@ -60,6 +66,9 @@ struct Mock {
     std::vector<unsigned> channels;
     std::vector<uint32_t> channel_starts,channel_ends;
     String hostname;
+    wifi_scan_method_t sta_scan_method=WIFI_FAST_SCAN;
+    wifi_sort_method_t sta_sort_method=WIFI_CONNECT_AP_BY_SIGNAL;
+    std::vector<StaConnectObservation> connects;
     void reset() {
         std::lock_guard<std::mutex> l(m); ops.clear(); mode = 0; status = WL_DISCONNECTED; in_scan = stop_seen = release = false; stop_ok = true; start_gate = worker_gate = task_fail = low_heap = ota = false;
         country_first=country_count=1;country_error=ESP_OK;country_reads=0;current_channel=0;fail_channel=-1;clear_error=ESP_OK;per_channel_records=false;
@@ -67,6 +76,7 @@ struct Mock {
         channels.clear();channel_starts.clear();channel_ends.clear();hold_home_delay=false;home_delay_entered=false;
         auto_ms = -1; start_err = 0; clear_delay = 0; stop_delay = 0; scan_starts = scan_stops = clears = during_scan = in_protected = begins = softaps = off_mode = erase = 0;
         sync_scans = pinned_begins = 0;
+        sta_scan_method=WIFI_FAST_SCAN;sta_sort_method=WIFI_CONNECT_AP_BY_SIGNAL;connects.clear();
         connect_start_ok=true;fail_during_connect=false;fail_during_disconnect=false;
     }
     void op(const std::string &s) { std::lock_guard<std::mutex> l(m); ops.push_back(std::to_string(millis()) + " " + s); }
@@ -86,13 +96,20 @@ static void driver(const std::string &name) {
     g.op(name);
     if (protected_phase()) { ++g.in_protected; g.op("VIOLATION driver call in protected phase: " + name); }
 }
+void MockSta::setScanMethod(wifi_scan_method_t method) { g.sta_scan_method=method; }
+void MockSta::setSortMethod(wifi_sort_method_t method) { g.sta_sort_method=method; }
 bool MockSta::started() { return (g.mode.load() & WIFI_MODE_STA) != 0; }
 bool MockSta::connect(const char *,const char *,int32_t channel,const uint8_t *bssid,bool) {
     radio("STA.connect");++g.begins;if(channel || bssid)++g.pinned_begins;
+    g.connects.push_back({g.sta_scan_method,g.sta_sort_method,false,WPA2_AUTH_PEAP});
     if(g.fail_during_connect){arduino_event_info_t info{};info.wifi_sta_disconnected.reason=WIFI_REASON_AUTH_FAIL;wifi_callback(ARDUINO_EVENT_WIFI_STA_DISCONNECTED,info);}
     return g.connect_start_ok;
 }
-bool MockSta::connect(const char *,wpa2_auth_method_t,const char *,const char *,const char *,const char *,const char *,const char *,int,int32_t,const uint8_t *,bool) { radio("STA.connect-ent");++g.begins;return g.connect_start_ok; }
+bool MockSta::connect(const char *,wpa2_auth_method_t method,const char *,const char *,const char *,const char *,const char *,const char *,int,int32_t channel,const uint8_t *bssid,bool) {
+    radio("STA.connect-ent");++g.begins;if(channel || bssid)++g.pinned_begins;
+    g.connects.push_back({g.sta_scan_method,g.sta_sort_method,true,method});
+    return g.connect_start_ok;
+}
 void *MockSta::netif() { return nullptr; }
 void MockWiFi::persistent(bool) {}
 wifi_event_id_t MockWiFi::onEvent(void (*cb)(arduino_event_id_t, arduino_event_info_t)) { wifi_callback=cb; return 1; }
@@ -271,6 +288,12 @@ static void finish() {
     expect(g.during_scan.load() == 0, "no radio reconfiguration while a driver scan was live");
     expect(g.in_protected.load() == 0, "no driver or radio call in Switching/Settle/RenderWait");
     expect(g.workers.load() == 0, "worker finished");
+    if(!g.connects.empty()) {
+        const bool policy=std::all_of(g.connects.begin(),g.connects.end(),[](const auto &c){
+            return c.scan_method==WIFI_ALL_CHANNEL_SCAN && c.sort_method==WIFI_CONNECT_AP_BY_SIGNAL;
+        });
+        expect(policy,"every connect receives all-channel RSSI selection before driver entry");
+    }
     if (g_fail) { std::lock_guard<std::mutex> l(g.m); for (auto &s : g.ops) printf("    %s\n", s.c_str()); for (auto &s : g_warns) printf("    W %s\n", s.c_str()); }
     delete nm; nm = nullptr; delete st; st = nullptr;
 }
@@ -772,9 +795,45 @@ static void a55() { S("A55 startup grace is limited to auth and association fail
     }
 }
 
+static void a56() { S("A56 fresh and explicit reconnects select all channels by RSSI");
+    for(bool cold:{false,true}) {
+        boot_board_cold_start=cold;boot(true,"home");boot_board_cold_start=false;
+        expect(until([]{return g.begins==1;},7000),"initial STA connection starts");
+        expect(g.connects.size()==1 && !g.connects.back().enterprise,"personal connect path is used");
+        g.status=WL_CONNECTED;tick();expect(nm->isConnected(),"initial connection completes");
+        // A reconnect must establish its policy before connect, even if an
+        // earlier SDK user left different scan/sort settings on the interface.
+        g.sta_scan_method=WIFI_FAST_SCAN;g.sta_sort_method=WIFI_CONNECT_AP_BY_SECURITY;
+        command([]{nm->connectSta();});
+        expect(until([]{return g.begins==2;},4000),"explicit reconnect starts");
+        expect(g.sync_scans==0 && g.pinned_begins==0,"driver chooses the AP without blocking prescan or BSSID pinning");
+        expect(g.erase==0,"reconnect preserves credentials");finish();
+    }
+}
+
+static void a57() { S("A57 enterprise methods and auth retries use the same AP selection");
+    for(auto method:{Config::WifiEapMethod::Peap,Config::WifiEapMethod::Ttls,Config::WifiEapMethod::Tls}) {
+        boot(false,"");
+        auto settings=saved("enterprise");settings.auth_mode=Config::WifiAuthMode::Enterprise;
+        settings.eap_method=method;settings.identity="identity";settings.username="user";
+        settings.enterprise_password="test-password";settings.client_cert_pem="test-cert";settings.client_key_pem="test-key";
+        g.sta_sort_method=WIFI_CONNECT_AP_BY_SECURITY;
+        command([&]{nm->applySavedWiFiSettings(settings);nm->connectSta();});
+        expect(until([]{return g.begins==1;},4000),"enterprise connect starts");
+        const auto expected=method==Config::WifiEapMethod::Peap?WPA2_AUTH_PEAP:(method==Config::WifiEapMethod::Ttls?WPA2_AUTH_TTLS:WPA2_AUTH_TLS);
+        expect(g.connects.size()==1 && g.connects.back().enterprise && g.connects.back().eap_method==expected,"configured EAP method reaches enterprise connect");
+        arduino_event_info_t info{};info.wifi_sta_disconnected.reason=WIFI_REASON_AUTH_FAIL;
+        wifi_callback(ARDUINO_EVENT_WIFI_STA_DISCONNECTED,info);tick();
+        g.sta_scan_method=WIFI_FAST_SCAN;g.sta_sort_method=WIFI_CONNECT_AP_BY_SECURITY;
+        expect(until([]{return g.begins==2;},1500),"auth failure schedules another connection without reboot");
+        expect(nm->retryCount()==1 && g.erase==0,"existing retry budget and credentials are retained");
+        expect(g.sync_scans==0 && g.pinned_begins==0,"enterprise delegates AP choice to the driver");finish();
+    }
+}
+
 int main(int argc, char **argv) {
     timeBeginPeriod(1);
-    void (*all[])() = {a1,a2,a3,a4,a5,a6,a7,a8,a9,a10,a11,a12,a13,a14,a15,a16,a17,a18,a19,a20,a21,a22,a23,a24,a25,a26,a27,a28,a29,a30,a31,a32,a33,a34,a35,a36,a37,a38,a39,a40,a41,a42,a43,a44,a45,a46,a47,a48,a49,a50,a51,a52,a53,a54,a55};
+    void (*all[])() = {a1,a2,a3,a4,a5,a6,a7,a8,a9,a10,a11,a12,a13,a14,a15,a16,a17,a18,a19,a20,a21,a22,a23,a24,a25,a26,a27,a28,a29,a30,a31,a32,a33,a34,a35,a36,a37,a38,a39,a40,a41,a42,a43,a44,a45,a46,a47,a48,a49,a50,a51,a52,a53,a54,a55,a56,a57};
     const int n = sizeof(all) / sizeof(all[0]);
     for (int i = 0; i < n; ++i) { char b[8]; snprintf(b, sizeof(b), "a%d", i + 1); if (argc < 2 || !strcmp(argv[1], b)) all[i](); }
     printf("\npassed=%d failed=%d\n", g_pass, g_fail); fflush(stdout);

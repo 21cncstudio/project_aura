@@ -12,7 +12,7 @@ for n in ['WString.cpp', 'WString.h', 'stdlib_noniso.c', 'stdlib_noniso.h', 'pgm
     shutil.copy2(acore / n, ard / n)
 lab = fw / 'test/support/http_server/shim'
 inc = [here / 'shim', lab, fw / 'src', ard]
-flags = ['-std=gnu++17', '-O1', '-DUNIT_TEST', '-include', str(lab / 'lab_prefix.h')]
+flags = ['-std=gnu++17', '-O1', '-DUNIT_TEST', '-DCONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=1', '-include', str(lab / 'lab_prefix.h')]
 for i in inc:
     flags += ['-I', str(i)]
 srcs = [ard / 'WString.cpp', fw / 'src/modules/NetworkManager.cpp', fw / 'src/core/WifiScanSession.cpp', fw / 'src/core/WakePowerGuard.cpp',
