@@ -1594,8 +1594,50 @@ void test_zone_only_save_on_unset_clock_keeps_persisted_daily_history() {
     TEST_ASSERT_TRUE(snapshots_before == sd.binary_files);
 }
 
+void test_westward_zone_change_preserves_csv_until_local_date_catches_up() {
+    StorageManager preferences;
+    preferences.begin();
+    preferences.config().tz_name = "Europe/London";
+    TimeManager manager;
+    manager.begin(preferences);
+    TEST_ASSERT_TRUE(manager.setLocalTime(2026, 11, 18, 1, 15));
+    FakeDailyStorage sd;
+    SensorData sample;
+    set_basic_data(sample, 800, 22.0f, 11.0f);
+    const std::string csv =
+        "date,metric,unit,min,min_time,max,max_time,sample_count\n"
+        "2026-11-17,co2,ppm,500,00:00:00,600,23:00:00,2\n";
+    sd.text_files[DailyExtremaHistory::kDailyCsvPath] = csv;
+    DailyExtremaHistory current;
+    current.begin(sd, true);
+    current.update(sample, getMillis(), manager.isSystemTimeTrusted());
+    const auto samples = current.currentSampleCount();
+    UiTimeZoneDraft form;
+    form.begin(manager);
+    form.adjust(manager, TimeManager::findTimezoneIndex("America/New_York") - manager.getTimezoneIndex());
+    TEST_ASSERT_TRUE(form.save(manager, false, 2026, 1, 1, 0, 0));
+    current.update(sample, getMillis(), true);
+    current.poll(getMillis());
+    current.flush();
+    TEST_ASSERT_EQUAL_UINT32(20261118U, current.currentDayKey());
+    TEST_ASSERT_EQUAL_UINT32(samples, current.currentSampleCount());
+    TEST_ASSERT_TRUE(sd.text_files.at(DailyExtremaHistory::kDailyCsvPath) == csv);
+    DailyExtremaHistory reopened;
+    reopened.begin(sd, true);
+    advanceEpoch(10);
+    reopened.update(sample, getMillis(), true);
+    TEST_ASSERT_EQUAL_UINT32(samples, reopened.currentSampleCount());
+    advanceEpoch(5 * 3600);
+    reopened.update(sample, getMillis(), true);
+    TEST_ASSERT_EQUAL_UINT32(20261118U, reopened.currentDayKey());
+    TEST_ASSERT_TRUE(reopened.currentSampleCount() > samples);
+    TEST_ASSERT_EQUAL_UINT32(0, sd.prune_count);
+    TEST_ASSERT_TRUE(sd.text_files.at(DailyExtremaHistory::kDailyCsvPath) == csv);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_westward_zone_change_preserves_csv_until_local_date_catches_up);
     RUN_TEST(test_zone_only_save_on_unset_clock_keeps_persisted_daily_history);
     RUN_TEST(test_unreadable_boot_history_does_not_claim_ram_matches_card);
     RUN_TEST(test_recovery_keeps_ram_samples_and_pending_days_then_saves_once);
