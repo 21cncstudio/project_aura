@@ -49,7 +49,7 @@ public:
     NtpUiState getNtpUiState(uint32_t now_ms) const;
     bool isManualLocked(uint32_t now_ms) const;
 
-    bool setLocalTime(int year, int month, int day, int hour, int minute);
+    bool setLocalTime(int year, int month, int day, int hour, int minute, int timezone_index = -1);
 
     bool setTimezoneIndex(int index);
     bool adjustTimezone(int delta);

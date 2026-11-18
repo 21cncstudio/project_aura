@@ -590,8 +590,51 @@ void test_timezone_catalog_rules_reach_system_and_ntp_without_truncation() {
     }
 }
 
+void test_form_zone_only_preserves_unset_and_valid_clocks() {
+    for (time_t epoch : {time_t(0), time_t(1794603647)}) {
+        StorageManager storage;
+        storage.begin();
+        storage.config().tz_name = "Europe/London";
+        TimeManager manager;
+        manager.begin(storage);
+        setNowEpoch(epoch);
+        UiTimeZoneDraft form;
+        form.begin(manager);
+        form.adjust(manager, TimeManager::findTimezoneIndex("America/New_York") - manager.getTimezoneIndex());
+        TEST_ASSERT_TRUE(form.save(manager, false, 2026, 1, 1, 0, 0));
+        TEST_ASSERT_EQUAL_INT64(epoch, mockNow());
+        TEST_ASSERT_FALSE(manager.isSystemTimeTrusted());
+        TEST_ASSERT_EQUAL_STRING("America/New_York", storage.config().tz_name.c_str());
+    }
+}
+
+void test_form_manual_edit_rejects_dst_gap_before_committing_zone_and_clock() {
+    StorageManager storage;
+    storage.begin();
+    storage.config().tz_name = "Europe/London";
+    TimeManager manager;
+    manager.begin(storage);
+    setNowEpoch(1794603647);
+    UiTimeZoneDraft form;
+    form.begin(manager);
+    form.adjust(manager, TimeManager::findTimezoneIndex("America/New_York") - manager.getTimezoneIndex());
+    TEST_ASSERT_FALSE(form.save(manager, true, 2026, 3, 8, 2, 30));
+    TEST_ASSERT_EQUAL_INT64(1794603647, mockNow());
+    TEST_ASSERT_FALSE(manager.isSystemTimeTrusted());
+    TEST_ASSERT_TRUE(form.hasChanges(manager));
+    TEST_ASSERT_EQUAL_STRING("Europe/London", manager.getTimezone().name);
+    TEST_ASSERT_EQUAL_STRING("Europe/London", storage.config().tz_name.c_str());
+    TEST_ASSERT_TRUE(form.save(manager, true, 2026, 3, 8, 3, 30));
+    TEST_ASSERT_EQUAL_INT64(1772955000, mockNow());
+    TEST_ASSERT_TRUE(manager.isSystemTimeTrusted());
+    TEST_ASSERT_FALSE(form.hasChanges(manager));
+    TEST_ASSERT_EQUAL_STRING("America/New_York", storage.config().tz_name.c_str());
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_form_zone_only_preserves_unset_and_valid_clocks);
+    RUN_TEST(test_form_manual_edit_rejects_dst_gap_before_committing_zone_and_clock);
     RUN_TEST(test_timezone_catalog_rules_reach_system_and_ntp_without_truncation);
     RUN_TEST(test_timezone_preview_all_catalog_offsets_without_applying_or_saving);
     RUN_TEST(test_timezone_preview_changes_at_exact_dst_boundary_without_applying);

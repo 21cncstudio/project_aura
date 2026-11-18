@@ -46,6 +46,14 @@ public:
         return true;
     }
 
+    bool save(TimeManager &manager, bool clock_edited, int year, int month, int day, int hour, int minute) {
+        if (clock_edited) {
+            return manager.setLocalTime(year, month, day, hour, minute, index(manager));
+        }
+        apply(manager);
+        return true;
+    }
+
 private:
     int selected_index_ = -1;
 };

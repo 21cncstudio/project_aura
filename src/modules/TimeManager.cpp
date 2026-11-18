@@ -1040,7 +1040,7 @@ bool TimeManager::isManualLocked(uint32_t now_ms) const {
     return (state == NTP_UI_OK || state == NTP_UI_SYNCING);
 }
 
-bool TimeManager::setLocalTime(int year, int month, int day, int hour, int minute) {
+bool TimeManager::setLocalTime(int year, int month, int day, int hour, int minute, int timezone_index) {
     if (year < 2000 || year > 2099 ||
         month < 1 || month > 12 ||
         day < 1 || day > daysInMonth(year, month) ||
@@ -1057,22 +1057,32 @@ bool TimeManager::setLocalTime(int year, int month, int day, int hour, int minut
     local_tm.tm_min = minute;
     local_tm.tm_sec = 0;
     local_tm.tm_isdst = -1;
-    time_t epoch = mktime(&local_tm);
-    if (epoch == -1 || epoch <= Config::TIME_VALID_EPOCH) {
-        return false;
+    time_t epoch;
+    const bool change_zone = timezone_index >= 0 && timezone_index != tz_index_;
+    if (change_zone) {
+        if (timezone_index >= static_cast<int>(TIME_ZONE_COUNT)) return false;
+        // Resolve the entered wall time without exposing a tentative process TZ
+        // to other tasks. At a fall-back overlap prefer the standard offset.
+        const auto &zone = kTimeZones[timezone_index];
+        const time_t wall = utcTmToEpoch(local_tm);
+        if (wall == static_cast<time_t>(-1)) return false;
+        epoch = wall - zone.offset_min * 60;
+        const int offset = TimeZonePreview::offsetMinutes(zone.posix, zone.offset_min, epoch);
+        epoch = wall - offset * 60;
+        if (TimeZonePreview::offsetMinutes(zone.posix, zone.offset_min, epoch) != offset) {
+            return false; // This wall time was skipped at the spring transition.
+        }
+    } else {
+        epoch = mktime(&local_tm);
+        tm normalized = {};
+        if (epoch == static_cast<time_t>(-1) || !localtimeInto(epoch, normalized) ||
+            normalized.tm_year != year - 1900 || normalized.tm_mon != month - 1 ||
+            normalized.tm_mday != day || normalized.tm_hour != hour || normalized.tm_min != minute) {
+            return false;
+        }
     }
-    tm normalized = {};
-    if (!localtimeInto(epoch, normalized) ||
-        normalized.tm_year != year - 1900 ||
-        normalized.tm_mon != month - 1 ||
-        normalized.tm_mday != day ||
-        normalized.tm_hour != hour ||
-        normalized.tm_min != minute) {
-        return false;
-    }
-    if (!setSystemTime(epoch)) {
-        return false;
-    }
+    if (epoch <= Config::TIME_VALID_EPOCH || !setSystemTime(epoch)) return false;
+    if (change_zone) setTimezoneIndex(timezone_index);
     system_time_trusted_ = true;
     {
         RtcAccess access = shared_i2c_runtime_gate_.acquire();
