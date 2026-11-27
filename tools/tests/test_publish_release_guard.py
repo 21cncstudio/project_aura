@@ -506,6 +506,8 @@ class PublishReleaseGuardTests(unittest.TestCase):
         )
         self.assertIs(calls[create_index]["payload"]["draft"], True)
         self.assertIs(calls[patch_index]["payload"]["draft"], False)
+        self.assertEqual(calls[patch_index]["payload"]["tag_name"], "v1.1.6")
+        self.assertEqual(calls[patch_index]["payload"]["target_commitish"], SOURCE_COMMIT)
         self.assertLess(create_index, assets_index)
         self.assertLess(assets_index, upload_index)
         self.assertLess(upload_index, patch_index)

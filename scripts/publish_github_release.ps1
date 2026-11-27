@@ -930,6 +930,8 @@ if ($ghCommand) {
       }
 
       $finalPayload = @{
+        tag_name = $Tag
+        target_commitish = $TargetCommitish
         name = $Title
         draft = [bool]$Draft
         prerelease = [bool]$isPrerelease
@@ -1038,6 +1040,8 @@ if ($shouldFinalizeMetadata) {
   }
 
   $patchPayload = @{
+    tag_name = $Tag
+    target_commitish = $TargetCommitish
     name = $Title
     draft = [bool]$Draft
     prerelease = [bool]$isPrerelease
