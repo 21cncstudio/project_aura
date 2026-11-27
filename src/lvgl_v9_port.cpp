@@ -17,6 +17,7 @@
 #include "core/BootState.h"
 #include "core/Gt911RuntimePolicy.h"
 #include "core/LvglLockDiagnostics.h"
+#include "core/Logger.h"
 #include "core/LvglWaitPolicy.h"
 #include "core/RotatedFramebufferPolicy.h"
 #include "core/ScreenOnTouchPolicy.h"
@@ -27,6 +28,7 @@
 #include "lvgl_v8_port.h"
 #if AURA_NATIVE_ROTATION
 #include "display/NativeRotation.h"
+#include "core/LvglFrameTimings.h"
 #endif
 
 using namespace esp_panel::drivers;
@@ -110,6 +112,56 @@ static volatile uint32_t lvgl_diag_framebuffer_ownership_violation_count = 0;
 static lvgl_port_refresh_callback_semantics_t lvgl_refresh_callback_semantics =
     LVGL_PORT_REFRESH_CALLBACK_UNKNOWN;
 static LvglLockDiagnostics::Counters lvgl_diag_lock_counts;
+static LvglLockDiagnostics::PhaseTracker lvgl_diag_phase;
+#if AURA_NATIVE_ROTATION
+static LvglFrameTimings::Recorder lvgl_frame_recorder;
+static lv_obj_t *lvgl_profile_last_screen = nullptr;
+static uint32_t lvgl_profile_sequence = 0;
+static LvglFrameTimings::ReportPolicy lvgl_frame_report_policy;
+static bool lvgl_profile_screen_changed = false;
+class FrameStageScope {
+public:
+    explicit FrameStageScope(LvglFrameTimings::Stage stage)
+        : stage_(stage), active_(lvgl_frame_recorder.active()) {
+        if (active_) lvgl_frame_recorder.enter(stage_, esp_timer_get_time());
+    }
+    ~FrameStageScope() {
+        if (active_) lvgl_frame_recorder.leave(stage_, esp_timer_get_time());
+    }
+private:
+    LvglFrameTimings::Stage stage_;
+    bool active_;
+};
+static void lvgl_frame_event(lv_event_t *event) {
+    if (!lvgl_frame_recorder.active()) return;
+    using Stage = LvglFrameTimings::Stage;
+    const auto code = lv_event_get_code(event);
+    if (code == LV_EVENT_REFR_START) {
+        auto *screen = lv_display_get_screen_active(
+            static_cast<lv_display_t *>(lv_event_get_target(event)));
+        if (screen != lvgl_profile_last_screen) {
+            lvgl_profile_last_screen = screen;
+            lvgl_profile_screen_changed = true;
+        }
+        lvgl_frame_recorder.enter(Stage::Prepare, esp_timer_get_time());
+    } else if (code == LV_EVENT_REFR_READY) {
+        lvgl_frame_recorder.leave(Stage::Prepare, esp_timer_get_time());
+    } else if (code == LV_EVENT_RENDER_START) {
+        lvgl_frame_recorder.enter(Stage::Draw, esp_timer_get_time());
+    } else if (code == LV_EVENT_RENDER_READY) {
+        lvgl_frame_recorder.leave(Stage::Draw, esp_timer_get_time());
+    } else if (code == LV_EVENT_FLUSH_START || code == LV_EVENT_FLUSH_WAIT_START) {
+        lvgl_frame_recorder.enter(Stage::Flush, esp_timer_get_time());
+    } else if (code == LV_EVENT_FLUSH_FINISH || code == LV_EVENT_FLUSH_WAIT_FINISH) {
+        lvgl_frame_recorder.leave(Stage::Flush, esp_timer_get_time());
+    } else if (code == LV_EVENT_SYNC_START || code == LV_EVENT_SYNC_WAIT_START) {
+        lvgl_frame_recorder.enter(Stage::Sync, esp_timer_get_time());
+    } else if (code == LV_EVENT_SYNC_FINISH || code == LV_EVENT_SYNC_WAIT_FINISH) {
+        lvgl_frame_recorder.leave(Stage::Sync, esp_timer_get_time());
+    }
+}
+#endif
+
 static volatile uint32_t lvgl_diag_touch_read_error_count = 0;
 static std::atomic<uint32_t> lvgl_diag_touch_status_read_count{0};
 static std::atomic<uint32_t> lvgl_diag_touch_full_read_count{0};
@@ -362,14 +414,26 @@ static bool lvgl_port_wait_for_vsync_after(uint32_t baseline_vsync_count)
 
 static bool lvgl_port_switch_and_confirm_vsync(LCD *lcd, void *frame_buffer)
 {
-    if (!lcd->switchFrameBufferTo(frame_buffer)) {
+    bool switched;
+    {
+#if AURA_NATIVE_ROTATION
+        FrameStageScope timing(LvglFrameTimings::Stage::Switch);
+#endif
+        switched = lcd->switchFrameBufferTo(frame_buffer);
+    }
+    if (!switched) {
         lvgl_port_latch_display_sync_fault("LCD framebuffer switch failed");
         return false;
     }
     const uint32_t baseline_vsync_count = lvgl_diag_vsync_count;
-    if (!lvgl_port_wait_for_vsync_after(baseline_vsync_count)) {
-        return false;
+    bool acknowledged;
+    {
+#if AURA_NATIVE_ROTATION
+        FrameStageScope timing(LvglFrameTimings::Stage::Vsync);
+#endif
+        acknowledged = lvgl_port_wait_for_vsync_after(baseline_vsync_count);
     }
+    if (!acknowledged) return false;
 #if LVGL_PORT_DIRECT_MODE && (LVGL_PORT_ROTATION_DEGREE == 0) && \
     (LVGL_PORT_DISP_BUFFER_NUM >= 3)
     const int acknowledged_index = lvgl_port_framebuffer_index(frame_buffer);
@@ -1205,6 +1269,8 @@ static void lvgl_log_print_cb(lv_log_level_t, const char *buf)
 
 static void flush_callback(lv_display_t *drv, const lv_area_t *, uint8_t *color_map)
 {
+    LvglLockDiagnostics::PhaseTracker::Scope phase(
+        lvgl_diag_phase, LvglLockDiagnostics::Phase::Flush);
     lvgl_flush_in_progress = true;
     lvgl_diag_mark_flush();
     LCD *lcd = static_cast<LCD *>(lv_display_get_user_data(drv));
@@ -1323,6 +1389,7 @@ static lv_display_t *display_init(LCD *lcd, bool initial_flip_180)
     lv_display_set_user_data(display, lcd);
     lv_display_set_flush_cb(display, flush_callback);
 #if AURA_NATIVE_ROTATION
+    lv_display_add_event_cb(display, lvgl_frame_event, LV_EVENT_ALL, nullptr);
     if (!NativeRotation::begin(display, lvgl_port_driver_fb[0], initial_flip_180,
                                lvgl_port_native_rotation_fault)) {
         lv_display_delete(display);
@@ -1337,6 +1404,11 @@ static lv_display_t *display_init(LCD *lcd, bool initial_flip_180)
 
 static void touchpad_read(lv_indev_t *indev_drv, lv_indev_data_t *data)
 {
+#if AURA_NATIVE_ROTATION
+    FrameStageScope timing(LvglFrameTimings::Stage::Touch);
+#endif
+    LvglLockDiagnostics::PhaseTracker::Scope phase(
+        lvgl_diag_phase, LvglLockDiagnostics::Phase::Touch);
     SharedI2cRuntimeGate::Gate::Access access =
         lvgl_touch_i2c_runtime_gate.acquire();
     if (!access) {
@@ -1947,6 +2019,11 @@ static void lvgl_port_task(void *arg)
             lvgl_port_paused.store(false, std::memory_order_release);
         }
 
+#if AURA_NATIVE_ROTATION
+        LvglFrameTimings::Record frame_timing;
+        bool report_frame = false;
+        bool changed_screen = false;
+#endif
         if (lvgl_port_lock(-1)) {
             // A task may have passed the loop-top pause check and then waited
             // behind UiController on the LVGL mutex. Recheck after acquiring
@@ -1973,13 +2050,44 @@ static void lvgl_port_task(void *arg)
             // callbacks receives a full quiet interval after the callback and
             // mutex release.
             if (handler_activity || post_wake_render) {
+                LvglLockDiagnostics::PhaseTracker::Scope phase(
+                    lvgl_diag_phase, LvglLockDiagnostics::Phase::Timer);
                 lvgl_diag_mark_timer_handler();
+#if AURA_NATIVE_ROTATION
+                lvgl_profile_screen_changed = false;
+                lvgl_frame_recorder.begin(esp_timer_get_time());
+#endif
                 task_delay_ms = lv_timer_handler();
+#if AURA_NATIVE_ROTATION
+                frame_timing = lvgl_frame_recorder.finish(esp_timer_get_time());
+                changed_screen = lvgl_profile_screen_changed;
+                report_frame = lvgl_frame_report_policy.shouldReport(frame_timing);
+#endif
             } else {
                 task_delay_ms = LVGL_PORT_TASK_MIN_DELAY_MS;
             }
             lvgl_port_unlock();
         }
+#if AURA_NATIVE_ROTATION
+        // Publish only after releasing the LVGL mutex. UART I/O is never part
+        // of measured drawing/transfer time or the critical rendering section.
+        if (report_frame) {
+            using Stage = LvglFrameTimings::Stage;
+            LOGI("Frame", "id=%lu at=%lu total=%lu draw=%lu prep=%lu sw=%lu vs=%lu fl=%lu sync=%lu touch=%lu other=%lu us chg=%u ok=%u",
+                static_cast<unsigned long>(++lvgl_profile_sequence),
+                static_cast<unsigned long>(frame_timing.start_us / 1000),
+                static_cast<unsigned long>(frame_timing.total_us),
+                static_cast<unsigned long>(frame_timing.time(Stage::Draw)),
+                static_cast<unsigned long>(frame_timing.time(Stage::Prepare)),
+                static_cast<unsigned long>(frame_timing.time(Stage::Switch)),
+                static_cast<unsigned long>(frame_timing.time(Stage::Vsync)),
+                static_cast<unsigned long>(frame_timing.time(Stage::Flush)),
+                static_cast<unsigned long>(frame_timing.time(Stage::Sync)),
+                static_cast<unsigned long>(frame_timing.time(Stage::Touch)),
+                static_cast<unsigned long>(frame_timing.time(Stage::Other)),
+                changed_screen ? 1 : 0, frame_timing.valid ? 1 : 0);
+        }
+#endif
         const uint32_t now_ms = get_rtos_ms();
         if (stack_sample_ms == 0 || now_ms - stack_sample_ms >= 1000) {
             // IDF reports the task's lifetime minimum in bytes. Sample from
@@ -2237,25 +2345,51 @@ bool lvgl_port_init(LCD *lcd, Touch *tp, bool initial_flip_180)
     return true;
 }
 
-static bool lvgl_port_lock_for(int timeout_ms, LvglLockDiagnostics::Purpose purpose)
+static bool lvgl_port_lock_for(int timeout_ms, LvglLockDiagnostics::Purpose purpose,
+                               const char *site)
 {
     ESP_UTILS_CHECK_NULL_RETURN(lvgl_mux, false, "LVGL mutex is not initialized");
 
     const TickType_t timeout_ticks = (timeout_ms < 0) ? portMAX_DELAY : pdMS_TO_TICKS(timeout_ms);
+    const int64_t started_us = esp_timer_get_time();
     const bool locked = (xSemaphoreTakeRecursive(lvgl_mux, timeout_ticks) == pdTRUE);
-    return lvgl_diag_lock_counts.recordAttempt(purpose, locked);
+    lvgl_diag_lock_counts.recordAttempt(purpose, locked);
+    if (!locked && purpose == LvglLockDiagnostics::Purpose::Runtime) {
+        const uint32_t waited_ms = static_cast<uint32_t>(
+            (esp_timer_get_time() - started_us) / 1000);
+        // Observe the owner AFTER the wait, without walking another task's
+        // name/stack or inferring that it held the lock for the entire wait.
+        const TaskHandle_t owner = xSemaphoreGetMutexHolder(lvgl_mux);
+        const auto phase = lvgl_diag_phase.snapshot();
+        const uint32_t handler_age_ms = get_rtos_ms() - lvgl_diag_timer_handler_last_ms;
+        const bool stable_owner = owner == xSemaphoreGetMutexHolder(lvgl_mux);
+        const bool renderer = stable_owner && owner && owner == lvgl_task_handle;
+        const char *owner_name = !stable_owner ? "changed" :
+            !owner ? "none" : renderer ? "lvgl" : "other";
+        LOGW("LVGL", "lock timeout: site=%s task=%s wait=%lu/%d ms owner_now=%s phase_now=%s handler_age=%lu ms",
+             site ? site : "runtime", pcTaskGetName(nullptr),
+             static_cast<unsigned long>(waited_ms), timeout_ms, owner_name,
+             renderer ? LvglLockDiagnostics::phaseName(phase) : "unknown",
+             static_cast<unsigned long>(handler_age_ms));
+    }
+    return locked;
 }
 
 bool lvgl_port_lock(int timeout_ms)
 {
-    return lvgl_port_lock_for(timeout_ms, LvglLockDiagnostics::Purpose::Runtime);
+    return lvgl_port_lock_named(timeout_ms, "runtime");
+}
+
+bool lvgl_port_lock_named(int timeout_ms, const char *site)
+{
+    return lvgl_port_lock_for(timeout_ms, LvglLockDiagnostics::Purpose::Runtime, site);
 }
 
 bool lvgl_port_lock_startup_logo(int timeout_ms)
 {
     // This explicit call site distinguishes bounded logo retries from normal
     // callers. No global startup phase suppresses failures on other tasks.
-    return lvgl_port_lock_for(timeout_ms, LvglLockDiagnostics::Purpose::StartupLogo);
+    return lvgl_port_lock_for(timeout_ms, LvglLockDiagnostics::Purpose::StartupLogo, "boot_logo");
 }
 
 bool lvgl_port_unlock(void)

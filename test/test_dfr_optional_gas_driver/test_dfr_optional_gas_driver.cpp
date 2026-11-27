@@ -3,6 +3,7 @@
 
 #include "ArduinoMock.h"
 #include "I2cMock.h"
+#include "I2cBusRecoveryMock.h"
 #include "config/AppConfig.h"
 #include "core/Logger.h"
 #include "drivers/DfrOptionalGasSensor.h"
@@ -194,6 +195,8 @@ static_assert(Config::SEN0466_RUNTIME_TRANSPORT_RETRY_DELAY_MS == 150,
 void setUp() {
     setMillis(0);
     I2cMock::reset();
+    I2cBusRecoveryMock::setLines(true, true);
+    Logger::resetRecentForTest();
     Logger::begin(Serial, Logger::Debug);
     Logger::setSerialOutputEnabled(false);
     Logger::setSensorsSerialOutputEnabled(false);
@@ -1073,8 +1076,97 @@ void test_optional_gas_stops_absent_retry_after_limit() {
     TEST_ASSERT_FALSE(sensor.isPresent());
 }
 
+
+namespace {
+template <typename Sensor>
+void assertOptionalAbsenceIsOneInfo() {
+    Logger::begin(Serial, Logger::Info);
+    Logger::setSerialOutputEnabled(false);
+    Sensor sensor;
+    TEST_ASSERT_TRUE(sensor.begin());
+    for (uint8_t i = 0; i < Config::DFR_GAS_MAX_START_ATTEMPTS; ++i) {
+        TEST_ASSERT_FALSE(sensor.start());
+    }
+    for (uint8_t retry = 0; retry < Config::DFR_GAS_MAX_ABSENT_RETRIES; ++retry) {
+        advanceMillis(Config::DFR_GAS_ABSENT_RETRY_MS);
+        for (uint8_t attempt = 0; attempt < Config::DFR_GAS_MAX_START_ATTEMPTS; ++attempt) {
+            sensor.poll();
+            advanceMillis(Config::DFR_GAS_RETRY_MS);
+        }
+    }
+    Logger::RecentEntry recent[32], alerts[1];
+    TEST_ASSERT_EQUAL_UINT32(1, Logger::copyRecent(recent, 32));
+    TEST_ASSERT_EQUAL(Logger::Info, recent[0].level);
+    TEST_ASSERT_NOT_NULL(std::strstr(recent[0].message, "not detected (optional)"));
+    TEST_ASSERT_EQUAL_UINT32(0, Logger::copyRecentAlerts(alerts, 1));
+}
+
+void assertProbeFaultIsNotOptionalAbsence(DfrMultiGasSensor &sensor) {
+    for (uint8_t i = 0; i < Config::DFR_GAS_MAX_START_ATTEMPTS; ++i) {
+        TEST_ASSERT_FALSE(sensor.start());
+    }
+    Logger::RecentEntry recent[32];
+    size_t warnings = 0, infos = 0;
+    const size_t count = Logger::copyRecent(recent, 32);
+    for (size_t i = 0; i < count; ++i) {
+        warnings += recent[i].level == Logger::Warn;
+        infos += recent[i].level == Logger::Info;
+    }
+    TEST_ASSERT_TRUE(warnings > 0);
+    TEST_ASSERT_EQUAL_UINT32(0, infos);
+}
+}
+
+void test_missing_sen0466_is_one_info_across_all_background_retries() {
+    assertOptionalAbsenceIsOneInfo<Sen0466>();
+}
+
+void test_missing_optional_gas_is_one_info_across_all_background_retries() {
+    assertOptionalAbsenceIsOneInfo<DfrOptionalGasSensor>();
+}
+
+void test_optional_probe_timeout_remains_a_warning() {
+    Sen0466 sensor;
+    TEST_ASSERT_TRUE(sensor.begin());
+    I2cMock::setProbeError(Config::SEN0466_ADDR, ESP_ERR_TIMEOUT);
+    assertProbeFaultIsNotOptionalAbsence(sensor);
+}
+
+void test_optional_probe_stuck_bus_remains_a_warning() {
+    Sen0466 sensor;
+    TEST_ASSERT_TRUE(sensor.begin());
+    I2cBusRecoveryMock::setLines(true, false);
+    assertProbeFaultIsNotOptionalAbsence(sensor);
+}
+
+void test_previously_detected_sen0466_never_becomes_normal_optional_absence() {
+    Sen0466 sensor;
+    configureStartupResponse(Config::SEN0466_ADDR, Config::DFR_GAS_TYPE_CO, StartupResponse::Valid);
+    TEST_ASSERT_TRUE(sensor.begin());
+    TEST_ASSERT_TRUE(sensor.start());
+    I2cMock::setDevicePresent(Config::SEN0466_ADDR, false);
+    Logger::resetRecentForTest();
+    assertProbeFaultIsNotOptionalAbsence(sensor);
+}
+
+void test_required_gas_address_nack_remains_a_warning() {
+    DfrMultiGasSensorConfig config;
+    config.log_tag = "RequiredGas";
+    config.address = Config::SEN0466_ADDR;
+    DfrMultiGasSensor sensor(config);
+    TEST_ASSERT_TRUE(sensor.begin());
+    assertProbeFaultIsNotOptionalAbsence(sensor);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_missing_sen0466_is_one_info_across_all_background_retries);
+    RUN_TEST(test_missing_optional_gas_is_one_info_across_all_background_retries);
+    RUN_TEST(test_optional_probe_timeout_remains_a_warning);
+    RUN_TEST(test_optional_probe_stuck_bus_remains_a_warning);
+    RUN_TEST(test_previously_detected_sen0466_never_becomes_normal_optional_absence);
+    RUN_TEST(test_required_gas_address_nack_remains_a_warning);
+
     RUN_TEST(test_fresh_startup_is_read_only_for_both_dfr_addresses);
     RUN_TEST(test_reinitialized_startup_is_read_only_for_both_dfr_addresses);
     RUN_TEST(test_optional_gas_startup_failures_never_change_mode);

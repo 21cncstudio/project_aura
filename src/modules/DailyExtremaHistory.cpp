@@ -779,6 +779,9 @@ bool DailyExtremaHistory::ensureDay(uint32_t day_key, time_t current_epoch) {
             resetForTemporalGeneration(day_key);
             return true;
         }
+        if (shouldHoldBackwardDay(current_epoch, day_key, state_.day_key)) {
+            return false;
+        }
         backward_day_hold_ = false;
         LOGI("DailyHistory", "date caught up; daily sampling resumed");
     }
@@ -815,9 +818,23 @@ bool DailyExtremaHistory::ensureDay(uint32_t day_key, time_t current_epoch) {
 bool DailyExtremaHistory::shouldHoldBackwardDay(time_t current_epoch,
                                                 uint32_t current_day_key,
                                                 uint32_t stored_day_key) const {
-    if (stored_day_key <= current_day_key || last_update_epoch_ <= 0 ||
-        current_epoch >= last_update_epoch_) {
-        return false;
+    if (stored_day_key <= current_day_key || last_update_epoch_ <= 0) return false;
+    if (current_epoch >= last_update_epoch_) {
+        // UTC advanced but the last sample is now displayed on an earlier
+        // local date. Preserve the open day across a westward zone change.
+        // UTC+14 is the furthest-ahead civil date possible in the catalog.
+        uint32_t anchor_day = 0;
+        if (!localDateFromEpoch(last_update_epoch_, anchor_day) || anchor_day >= stored_day_key) return false;
+        const time_t easternmost = last_update_epoch_ + 14 * 3600;
+        tm latest = {};
+#ifdef _WIN32
+        if (gmtime_s(&latest, &easternmost) != 0) return false;
+#else
+        if (!gmtime_r(&easternmost, &latest)) return false;
+#endif
+        const uint32_t latest_day = (latest.tm_year + 1900) * 10000U +
+                                    (latest.tm_mon + 1) * 100U + latest.tm_mday;
+        return stored_day_key <= latest_day;
     }
     const time_t backward_delta = last_update_epoch_ - current_epoch;
     if (backward_delta > static_cast<time_t>(kBackwardDayHoldMaxS)) {
@@ -1067,6 +1084,9 @@ void DailyExtremaHistory::poll(uint32_t now_ms) {
         return;
     }
     if (backward_day_hold_) {
+        if (now_epoch_fn_() >= last_update_epoch_) {
+            saveStateIfDue(now_ms, false, pending_failure_count_ > 0);
+        }
         return;
     }
     const bool cleanup_clear_was_pending = csv_cleanup_clear_pending_;
@@ -1098,6 +1118,9 @@ void DailyExtremaHistory::flush() {
         return;
     }
     if (backward_day_hold_) {
+        if (now_epoch_fn_() >= last_update_epoch_) {
+            saveStateIfDue(millis(), true, pending_failure_count_ > 0);
+        }
         return;
     }
     const uint32_t now_ms = millis();

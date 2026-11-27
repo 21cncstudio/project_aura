@@ -230,6 +230,7 @@ void FanControl::begin(bool auto_mode_preference, bool auto_armed_preference) {
     last_health_check_ms_ = 0;
     health_probe_fail_count_ = 0;
     dac_ever_ready_ = false;
+    dac_ever_detected_ = false;
     boot_auto_resume_pending_ = false;
     boot_auto_resume_due_ms_ = 0;
     auto_resume_blocked_ = false;
@@ -262,7 +263,7 @@ void FanControl::begin(bool auto_mode_preference, bool auto_armed_preference) {
             LOGI("FanControl", "DAC ready at 0x%02X", Config::DAC_I2C_ADDR_DEFAULT);
             break;
         case InitStatus::Absent:
-            LOGI("FanControl", "DAC not detected; bounded startup retries scheduled");
+            LOGD("FanControl", "DAC not detected; bounded startup retries scheduled");
             applyStopState(false);
             break;
         case InitStatus::Fault:
@@ -376,11 +377,7 @@ void FanControl::poll(uint32_t now_ms,
                          init_failure_reason ? init_failure_reason : "unknown");
                 }
             } else if (startup_probe_.exhausted()) {
-                Logger::logWithoutAlert(
-                    Logger::Warn,
-                    "FanControl",
-                    "DAC not detected after %u startup attempts; retries stopped until reboot",
-                    static_cast<unsigned>(StartupProbePolicy::kMaxAttempts));
+                LOGI("FanControl", "DAC not detected (optional); fan control unavailable");
             }
         } else if (dac_ever_ready_ &&
                    now_ms - last_recover_attempt_ms_ >= Config::DAC_RECOVER_COOLDOWN_MS) {
@@ -694,10 +691,19 @@ FanControl::InitStatus FanControl::tryInitialize(uint32_t now_ms, const char *&f
     if (!dac_.begin(Config::DAC_I2C_ADDR_DEFAULT)) {
         present_ = false;
         available_ = false;
-        faulted_ = false;
-        return InitStatus::Absent;
+        if (dac_.lastProbeWasAddressNack() && !dac_ever_detected_) {
+            faulted_ = false;
+            return InitStatus::Absent;
+        }
+        faulted_ = true;
+        applyStopState(false);
+        health_probe_fail_count_ = 0;
+        last_recover_attempt_ms_ = now_ms;
+        failure_reason = "address probe failed";
+        return InitStatus::Fault;
     }
     present_ = true;
+    dac_ever_detected_ = true;
     if (!dac_.setOutputRange10V()) {
         available_ = false;
         faulted_ = true;

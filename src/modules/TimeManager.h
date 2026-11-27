@@ -49,13 +49,14 @@ public:
     NtpUiState getNtpUiState(uint32_t now_ms) const;
     bool isManualLocked(uint32_t now_ms) const;
 
-    bool setLocalTime(int year, int month, int day, int hour, int minute);
+    bool setLocalTime(int year, int month, int day, int hour, int minute, int timezone_index = -1);
 
     bool setTimezoneIndex(int index);
     bool adjustTimezone(int delta);
     int getTimezoneIndex() const { return tz_index_; }
     const TimeZoneEntry &getTimezone() const;
     int currentUtcOffsetMinutes() const;
+    int previewUtcOffsetMinutes(int timezone_index) const;
 
     bool isSystemTimeValid() const;
     // Stronger boot-local provenance boundary for decisions that may delete

@@ -126,6 +126,7 @@ private:
     uint8_t health_probe_fail_count_ = 0;
     StartupProbePolicy::State startup_probe_{};
     bool dac_ever_ready_ = false;
+    bool dac_ever_detected_ = false;
     bool auto_resume_blocked_ = false;
     bool boot_auto_resume_pending_ = false;
     uint32_t boot_auto_resume_due_ms_ = 0;

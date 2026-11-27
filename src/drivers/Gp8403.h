@@ -12,6 +12,7 @@ class Gp8403 {
 public:
     bool begin(uint8_t address);
     bool probe();
+    bool lastProbeWasAddressNack() const { return last_probe_address_nack_; }
     bool setOutputRange10V();
     bool writeChannelRaw12(uint8_t channel, uint16_t raw12);
     bool writeChannelMillivolts(uint8_t channel, uint16_t millivolts);
@@ -21,5 +22,6 @@ private:
     uint8_t channelRegister(uint8_t channel) const;
 
     uint8_t address_ = 0;
+    bool last_probe_address_nack_ = false;
 };
 

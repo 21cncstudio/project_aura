@@ -5,6 +5,7 @@
 // Purchase a Commercial License: see COMMERCIAL_LICENSE_SUMMARY.md
 
 #include "modules/TimeManager.h"
+#include "core/TimeZonePreview.h"
 
 #include <ctype.h>
 #include <limits>
@@ -1039,7 +1040,7 @@ bool TimeManager::isManualLocked(uint32_t now_ms) const {
     return (state == NTP_UI_OK || state == NTP_UI_SYNCING);
 }
 
-bool TimeManager::setLocalTime(int year, int month, int day, int hour, int minute) {
+bool TimeManager::setLocalTime(int year, int month, int day, int hour, int minute, int timezone_index) {
     if (year < 2000 || year > 2099 ||
         month < 1 || month > 12 ||
         day < 1 || day > daysInMonth(year, month) ||
@@ -1056,22 +1057,32 @@ bool TimeManager::setLocalTime(int year, int month, int day, int hour, int minut
     local_tm.tm_min = minute;
     local_tm.tm_sec = 0;
     local_tm.tm_isdst = -1;
-    time_t epoch = mktime(&local_tm);
-    if (epoch == -1 || epoch <= Config::TIME_VALID_EPOCH) {
-        return false;
+    time_t epoch;
+    const bool change_zone = timezone_index >= 0 && timezone_index != tz_index_;
+    if (change_zone) {
+        if (timezone_index >= static_cast<int>(TIME_ZONE_COUNT)) return false;
+        // Resolve the entered wall time without exposing a tentative process TZ
+        // to other tasks. At a fall-back overlap prefer the standard offset.
+        const auto &zone = kTimeZones[timezone_index];
+        const time_t wall = utcTmToEpoch(local_tm);
+        if (wall == static_cast<time_t>(-1)) return false;
+        epoch = wall - zone.offset_min * 60;
+        const int offset = TimeZonePreview::offsetMinutes(zone.posix, zone.offset_min, epoch);
+        epoch = wall - offset * 60;
+        if (TimeZonePreview::offsetMinutes(zone.posix, zone.offset_min, epoch) != offset) {
+            return false; // This wall time was skipped at the spring transition.
+        }
+    } else {
+        epoch = mktime(&local_tm);
+        tm normalized = {};
+        if (epoch == static_cast<time_t>(-1) || !localtimeInto(epoch, normalized) ||
+            normalized.tm_year != year - 1900 || normalized.tm_mon != month - 1 ||
+            normalized.tm_mday != day || normalized.tm_hour != hour || normalized.tm_min != minute) {
+            return false;
+        }
     }
-    tm normalized = {};
-    if (!localtimeInto(epoch, normalized) ||
-        normalized.tm_year != year - 1900 ||
-        normalized.tm_mon != month - 1 ||
-        normalized.tm_mday != day ||
-        normalized.tm_hour != hour ||
-        normalized.tm_min != minute) {
-        return false;
-    }
-    if (!setSystemTime(epoch)) {
-        return false;
-    }
+    if (epoch <= Config::TIME_VALID_EPOCH || !setSystemTime(epoch)) return false;
+    if (change_zone) setTimezoneIndex(timezone_index);
     system_time_trusted_ = true;
     {
         RtcAccess access = shared_i2c_runtime_gate_.acquire();
@@ -1144,17 +1155,26 @@ int TimeManager::currentUtcOffsetMinutes() const {
     if (now <= Config::TIME_VALID_EPOCH) {
         return getTimezone().offset_min;
     }
-    tm utc_tm = {};
-    if (!gmtimeInto(now, utc_tm)) {
+    tm local_tm = {};
+    if (!localtimeInto(now, local_tm)) {
         return getTimezone().offset_min;
     }
-    utc_tm.tm_isdst = -1;
-    time_t utc_as_local = mktime(&utc_tm);
-    if (utc_as_local == static_cast<time_t>(-1)) {
+    // Use the offset at this instant. Reinterpreting UTC fields with mktime()
+    // can choose the other side of a DST transition several hours away.
+    const time_t local_as_utc = utcTmToEpoch(local_tm);
+    if (local_as_utc == static_cast<time_t>(-1)) {
         return getTimezone().offset_min;
     }
-    long diff_sec = static_cast<long>(difftime(now, utc_as_local));
+    const long diff_sec = static_cast<long>(difftime(local_as_utc, now));
     return static_cast<int>(diff_sec / 60L);
+}
+
+int TimeManager::previewUtcOffsetMinutes(int timezone_index) const {
+    if (timezone_index < 0 || timezone_index >= static_cast<int>(TIME_ZONE_COUNT)) timezone_index = 0;
+    const TimeZoneEntry &zone = kTimeZones[timezone_index];
+    const time_t now = nowEpoch();
+    if (now <= Config::TIME_VALID_EPOCH) return zone.offset_min;
+    return TimeZonePreview::offsetMinutes(zone.posix, zone.offset_min, now);
 }
 
 bool TimeManager::isSystemTimeValid() const {
@@ -1258,7 +1278,7 @@ void TimeManager::applyTimezone() {
         tz_index_ = 0;
     }
     const TimeZoneEntry &tz = kTimeZones[tz_index_];
-    char posix_tz[32] = { 0 };
+    char posix_tz[64] = { 0 };
     buildTimezonePosix(tz, posix_tz, sizeof(posix_tz));
     setTimezoneEnv(posix_tz);
     tzset();
@@ -1317,7 +1337,7 @@ bool TimeManager::requestNtpSync() {
     ntp_sync_start_ms_ = millis();
     ntp_last_attempt_ms_ = ntp_sync_start_ms_;
     const TimeZoneEntry &tz = getTimezone();
-    char posix_tz[32] = { 0 };
+    char posix_tz[64] = { 0 };
     buildTimezonePosix(tz, posix_tz, sizeof(posix_tz));
     const bool use_custom_server = ntp_server_pref_.length() > 0;
     LOGI("Time",

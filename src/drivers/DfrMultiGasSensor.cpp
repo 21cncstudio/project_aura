@@ -13,10 +13,8 @@
 #include "config/AppConfig.h"
 #include "core/Logger.h"
 #include "drivers/DfrGasProbeLogPolicy.h"
-#ifndef UNIT_TEST
 #include "core/I2cBusRecovery.h"
 #include <esp_err.h>
-#endif
 
 namespace {
 
@@ -26,6 +24,9 @@ constexpr uint8_t kFrameLen = 9;
 
 bool DfrMultiGasSensor::begin() {
     present_ = false;
+    detected_once_ = false;
+    absence_info_logged_ = false;
+    last_probe_expected_absence_ = false;
     data_valid_ = false;
     warned_type_mismatch_ = false;
     ppm_ = 0.0f;
@@ -59,6 +60,10 @@ bool DfrMultiGasSensor::start() {
         }
         if (!start_retry_exhausted_logged_ &&
             start_attempts_ >= Config::DFR_GAS_MAX_START_ATTEMPTS) {
+            if (last_probe_expected_absence_ && !absence_info_logged_) {
+                LOGI(config_.log_tag, "%s not detected (optional)", config_.log_tag);
+                absence_info_logged_ = true;
+            }
             if (absent_retry_active_) {
                 absent_retry_active_ = false;
                 if (absent_retry_count_ < UINT8_MAX) {
@@ -66,17 +71,17 @@ bool DfrMultiGasSensor::start() {
                 }
             }
             if (absent_retry_count_ >= Config::DFR_GAS_MAX_ABSENT_RETRIES) {
-                LOGI(config_.log_tag, "not installed after %u background retries, stop probing until reboot",
+                LOGD(config_.log_tag, "address unavailable after %u background retries, stop probing until reboot",
                      static_cast<unsigned>(Config::DFR_GAS_MAX_ABSENT_RETRIES));
                 absent_retry_exhausted_ = true;
             } else if (absent_retry_count_ > 0) {
-                LOGI(config_.log_tag,
+                LOGD(config_.log_tag,
                      "background retry %u/%u failed, next retry in %lu ms",
                      static_cast<unsigned>(absent_retry_count_),
                      static_cast<unsigned>(Config::DFR_GAS_MAX_ABSENT_RETRIES),
                      static_cast<unsigned long>(Config::DFR_GAS_ABSENT_RETRY_MS));
             } else {
-                LOGI(config_.log_tag, "not installed after %u attempts, background retry in %lu ms",
+                LOGD(config_.log_tag, "address unavailable after %u attempts, background retry in %lu ms",
                      static_cast<unsigned>(Config::DFR_GAS_MAX_START_ATTEMPTS),
                      static_cast<unsigned long>(Config::DFR_GAS_ABSENT_RETRY_MS));
             }
@@ -400,52 +405,46 @@ bool DfrMultiGasSensor::isGasTypeAccepted(uint8_t gas_type_raw) const {
 }
 
 bool DfrMultiGasSensor::pingAddress() {
-#ifndef UNIT_TEST
     const I2cBusRecovery::LineState lines_before =
         I2cBusRecovery::sample(
             static_cast<gpio_num_t>(Config::SENSOR_I2C_SDA_PIN),
             static_cast<gpio_num_t>(Config::SENSOR_I2C_SCL_PIN));
-#endif
-    esp_err_t err = aura_i2c_probe(Config::SENSOR_I2C_PORT, config_.address,
-                                   Config::DFR_GAS_I2C_TIMEOUT_MS);
-#ifndef UNIT_TEST
+    const esp_err_t err = aura_i2c_probe(Config::SENSOR_I2C_PORT, config_.address,
+                                       Config::DFR_GAS_I2C_TIMEOUT_MS);
     const I2cBusRecovery::LineState lines_after =
         I2cBusRecovery::sample(
             static_cast<gpio_num_t>(Config::SENSOR_I2C_SDA_PIN),
             static_cast<gpio_num_t>(Config::SENSOR_I2C_SCL_PIN));
-    if (err != ESP_OK) {
-        const DfrGasProbeLogPolicy::ProbeFailure probe_failure{
-            config_.optional_installation,
-            present_,
-            err == ESP_FAIL,
-            lines_before.idle(),
-            lines_after.idle(),
-        };
-        const bool flexible_optional_slot =
-            config_.allowed_gas_types != nullptr &&
-            config_.allowed_gas_type_count > 0;
-        if (flexible_optional_slot &&
-            DfrGasProbeLogPolicy::isExpectedOptionalAbsence(probe_failure)) {
-            LOGI(config_.log_tag,
-                 "optional slot addr=0x%02X not acknowledged; treating as not installed",
-                 static_cast<unsigned>(config_.address));
-        } else if (DfrGasProbeLogPolicy::isExpectedOptionalAbsenceAfterProbe(
-                       probe_failure)) {
-            LOGI(config_.log_tag, "%s not installed", config_.log_tag);
-        } else {
-            LOGW(config_.log_tag,
-                 "addr=0x%02X stage=address-probe err=%d(%s) lines before=%u/%u after=%u/%u",
-                 static_cast<unsigned>(config_.address),
-                 static_cast<int>(err),
-                 esp_err_to_name(err),
-                 lines_before.sda_high ? 1U : 0U,
-                 lines_before.scl_high ? 1U : 0U,
-                 lines_after.sda_high ? 1U : 0U,
-                 lines_after.scl_high ? 1U : 0U);
-        }
+    last_probe_expected_absence_ = false;
+    if (err == ESP_OK) {
+        detected_once_ = true;
+        return true;
     }
-#endif
-    return err == ESP_OK;
+
+    const DfrGasProbeLogPolicy::ProbeFailure probe_failure{
+        config_.optional_installation,
+        detected_once_,
+        err == ESP_FAIL,
+        lines_before.idle(),
+        lines_after.idle(),
+    };
+    last_probe_expected_absence_ =
+        DfrGasProbeLogPolicy::isExpectedOptionalAbsenceAfterProbe(probe_failure);
+    if (last_probe_expected_absence_) {
+        LOGD(config_.log_tag, "optional address 0x%02X not acknowledged",
+             static_cast<unsigned>(config_.address));
+    } else {
+        LOGW(config_.log_tag,
+             "addr=0x%02X stage=address-probe err=%d(%s) lines before=%u/%u after=%u/%u",
+             static_cast<unsigned>(config_.address),
+             static_cast<int>(err),
+             esp_err_to_name(err),
+             lines_before.sda_high ? 1U : 0U,
+             lines_before.scl_high ? 1U : 0U,
+             lines_after.sda_high ? 1U : 0U,
+             lines_after.scl_high ? 1U : 0U);
+    }
+    return false;
 }
 
 bool DfrMultiGasSensor::readGasConcentration(float &ppm,

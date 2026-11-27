@@ -15,6 +15,9 @@ const TimeZoneEntry kTimeZones[] = {
     { "America/Denver", -7 * 60, "MST7MDT,M3.2.0,M11.1.0" },
     { "America/Chicago", -6 * 60, "CST6CDT,M3.2.0,M11.1.0" },
     { "America/New_York", -5 * 60, "EST5EDT,M3.2.0,M11.1.0" },
+    { "America/Halifax", -4 * 60, "AST4ADT,M3.2.0,M11.1.0" },
+    { "America/Moncton", -4 * 60, "AST4ADT,M3.2.0,M11.1.0" },
+    { "America/Puerto_Rico", -4 * 60, "AST4" },
     { "America/Santiago", -4 * 60, "CLT4CLST,M9.1.6/24,M4.1.6/24" },
     { "America/St_Johns", -3 * 60 - 30, "NST3:30NDT,M3.2.0,M11.1.0" },
     { "America/Sao_Paulo", -3 * 60, nullptr },
@@ -43,7 +46,7 @@ const TimeZoneEntry kTimeZones[] = {
     { "Australia/Sydney", 10 * 60, "AEST-10AEDT,M10.1.0,M4.1.0/3" },
     { "Pacific/Noumea", 11 * 60, nullptr },
     { "Pacific/Auckland", 12 * 60, "NZST-12NZDT,M9.5.0,M4.1.0/3" },
-    { "Pacific/Chatham", 12 * 60 + 45, "CHAST-12:45CHADT,M9.5.0,M4.1.0/3:45" },
+    { "Pacific/Chatham", 12 * 60 + 45, "CHAST-12:45CHADT,M9.5.0/2:45,M4.1.0/3:45" },
     { "Pacific/Tongatapu", 13 * 60, nullptr },
     { "Pacific/Kiritimati", 14 * 60, nullptr }
 };

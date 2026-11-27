@@ -250,6 +250,8 @@ bool lvgl_port_prepare_restart(void);
  * @return true if success, otherwise false
  */
 bool lvgl_port_lock(int timeout_ms);
+// Same mutex/deadline. site must be static text (for example __func__).
+bool lvgl_port_lock_named(int timeout_ms, const char *site);
 
 /**
  * @brief Lock for a short retry while UiController::begin waits for the logo.

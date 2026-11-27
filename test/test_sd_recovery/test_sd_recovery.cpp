@@ -76,13 +76,26 @@ void test_no_space_readonly_and_busy_do_not_unmount() {
     }
 }
 
-void test_failed_initial_mount_retries_without_reboot() {
+void test_absent_optional_card_waits_for_manual_reconnect() {
     Backend b; b.mount_ok=false; SdCardManager sd; b.attach(sd);
     TEST_ASSERT_FALSE(sd.begin(nullptr));
-    TEST_ASSERT_EQUAL_UINT32(5000, sd.status().recovery_retry_ms);
-    advanceMillis(5000); b.mount_ok=true;
+    TEST_ASSERT_FALSE(sd.status().recovery_pending);
+    TEST_ASSERT_FALSE(sd.status().recovery_blocked);
+    TEST_ASSERT_TRUE(sd.status().can_reconnect);
+    for (int i=0; i<4; ++i) {
+        advanceMillis(300000);
+        sd.poll(millis(), false); sd.runRecoveryForTest();
+    }
+    TEST_ASSERT_EQUAL_STRING("M", b.calls.c_str());
+    // A user-triggered probe may still find no card; it stays neutral.
+    TEST_ASSERT_TRUE(sd.requestRecovery());
     sd.poll(millis(), false); sd.runRecoveryForTest();
-    TEST_ASSERT_EQUAL_STRING("MM", b.calls.c_str());
+    TEST_ASSERT_FALSE(sd.status().recovery_pending);
+    TEST_ASSERT_FALSE(sd.status().recovery_blocked);
+    b.mount_ok=true;
+    TEST_ASSERT_TRUE(sd.requestRecovery());
+    sd.poll(millis(), false); sd.runRecoveryForTest();
+    TEST_ASSERT_EQUAL_STRING("MMM", b.calls.c_str());
     TEST_ASSERT_TRUE(sd.isReady());
 }
 
@@ -266,8 +279,14 @@ void test_blank_acceptance_cannot_authorize_a_different_card() {
 }
 
 void test_manual_reconnect_overrides_five_minute_backoff() {
-    Backend b; b.mount_ok = false;
-    SdCardManager sd; b.attach(sd); sd.begin(nullptr);
+    Backend b;
+    SdCardManager sd; b.attach(sd); TEST_ASSERT_TRUE(sd.begin(nullptr));
+    // A previously working card still receives automatic recovery attempts.
+    b.mount_ok = false;
+    TEST_ASSERT_TRUE(sd.requestRecovery());
+    sd.poll(millis(), false); sd.runRecoveryForTest();
+    TEST_ASSERT_TRUE(sd.status().recovery_pending);
+    TEST_ASSERT_EQUAL_INT(SdCardPolicy::State::Fault, sd.status().state);
     for (uint32_t delay : {5000U, 30000U, 60000U}) {
         advanceMillis(delay); sd.poll(millis(), false); sd.runRecoveryForTest();
     }
@@ -293,7 +312,7 @@ int main(int, char **) {
     RUN_TEST(test_reconnect_waits_for_csv_lease_and_gates_new_access);
     RUN_TEST(test_two_io_errors_schedule_recovery_and_preserve_first_cause);
     RUN_TEST(test_no_space_readonly_and_busy_do_not_unmount);
-    RUN_TEST(test_failed_initial_mount_retries_without_reboot);
+    RUN_TEST(test_absent_optional_card_waits_for_manual_reconnect);
     RUN_TEST(test_ota_pause_retains_pending_request);
     RUN_TEST(test_cleanup_failure_stops_reinitialization);
     RUN_TEST(test_pending_recovery_can_be_drained_for_shutdown);

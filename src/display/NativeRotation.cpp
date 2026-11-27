@@ -88,35 +88,43 @@ void blend(lv_draw_task_t *task, const lv_draw_sw_blend_dsc_t *d) {
         lv_draw_sw_blend_image_to_rgb565(&im);
         return;
     }
-    // Masked fills/images: blend directly into descending physical addresses.
-    // Stock scalar kernels preserve exact 9.6 alpha/mask rounding and formats.
-    // No scratch row, transformed image or post-render rotation is allocated.
+    // Rotate short mask spans, then reuse LVGL's optimized RGB565 kernel.
+    // Bounded stack storage only: no full-frame copy or extra framebuffer.
+    // Images retain the pixel path below, preserving their format contracts.
+    constexpr int MaskSpanPixels = 64;
+    alignas(4) lv_opa_t reversed_mask[MaskSpanPixels];
     for(int y = a.y1; y <= a.y2; ++y) {
         auto *dst = reinterpret_cast<uint16_t *>(draw->data + (height - 1 - y) * stride) + width - 1 - a.x1;
         const auto *maskRow = mask ? mask + (y - a.y1) * maskStride : nullptr;
         const auto *srcRow = d->src_buf ? static_cast<const uint8_t *>(d->src_buf) + (y - d->src_area->y1) * d->src_stride : nullptr;
+        if(!srcRow) {
+            for(int x = a.x1; x <= a.x2; x += MaskSpanPixels) {
+                const int n = (a.x2 - x + 1) < MaskSpanPixels ? a.x2 - x + 1 : MaskSpanPixels;
+                for(int i = 0; i < n; ++i) reversed_mask[i] = maskRow[x - a.x1 + n - 1 - i];
+                lv_draw_sw_blend_fill_dsc_t f{};
+                f.dest_buf = dst - (x - a.x1) - (n - 1);
+                f.dest_w = n; f.dest_h = 1; f.dest_stride = n * 2;
+                f.color = d->color; f.opa = d->opa;
+                f.mask_buf = reversed_mask; f.mask_stride = n;
+                lv_draw_sw_blend_color_to_rgb565(&f);
+            }
+            continue;
+        }
         for(int x = a.x1; x <= a.x2; ++x) {
             auto *pixel = dst - (x - a.x1);
             const auto *pixelMask = maskRow ? maskRow + x - a.x1 : nullptr;
-            if(!srcRow) {
-                lv_draw_sw_blend_fill_dsc_t f{};
-                f.dest_buf = pixel; f.dest_w = f.dest_h = 1; f.dest_stride = 2;
-                f.color = d->color; f.opa = d->opa; f.mask_buf = pixelMask; f.mask_stride = 1;
-                lv_draw_sw_blend_color_to_rgb565(&f);
-            } else {
-                const int sx = x - d->src_area->x1;
-                if(d->src_color_format == LV_COLOR_FORMAT_RGB565 && d->blend_mode == LV_BLEND_MODE_NORMAL && !pixelMask && d->opa >= LV_OPA_MAX) {
-                    std::memcpy(pixel, srcRow + sx * 2, 2);
-                    continue;
-                }
-                uint8_t bit = bits == 1 ? ((srcRow[sx / 8] >> (7 - (sx & 7))) & 1) << 7 : 0;
-                lv_draw_sw_blend_image_dsc_t im{};
-                im.dest_buf = pixel; im.dest_w = im.dest_h = 1; im.dest_stride = 2;
-                im.src_buf = bits == 1 ? &bit : srcRow + sx * (bits / 8);
-                im.src_stride = d->src_stride; im.src_color_format = d->src_color_format;
-                im.opa = d->opa; im.blend_mode = d->blend_mode; im.mask_buf = pixelMask; im.mask_stride = 1;
-                lv_draw_sw_blend_image_to_rgb565(&im);
+            const int sx = x - d->src_area->x1;
+            if(d->src_color_format == LV_COLOR_FORMAT_RGB565 && d->blend_mode == LV_BLEND_MODE_NORMAL && !pixelMask && d->opa >= LV_OPA_MAX) {
+                std::memcpy(pixel, srcRow + sx * 2, 2);
+                continue;
             }
+            uint8_t bit = bits == 1 ? ((srcRow[sx / 8] >> (7 - (sx & 7))) & 1) << 7 : 0;
+            lv_draw_sw_blend_image_dsc_t im{};
+            im.dest_buf = pixel; im.dest_w = im.dest_h = 1; im.dest_stride = 2;
+            im.src_buf = bits == 1 ? &bit : srcRow + sx * (bits / 8);
+            im.src_stride = d->src_stride; im.src_color_format = d->src_color_format;
+            im.opa = d->opa; im.blend_mode = d->blend_mode; im.mask_buf = pixelMask; im.mask_stride = 1;
+            lv_draw_sw_blend_image_to_rgb565(&im);
         }
     }
 }

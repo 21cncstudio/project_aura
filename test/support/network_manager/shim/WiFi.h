@@ -14,7 +14,11 @@ typedef struct { wifi_event_sta_disconnected_t wifi_sta_disconnected; } arduino_
 typedef int wifi_event_id_t;
 typedef enum { WPA2_AUTH_PEAP, WPA2_AUTH_TTLS, WPA2_AUTH_TLS } wpa2_auth_method_t;
 struct IPAddress { explicit operator uint32_t() const { return 0x0104a8c0; } String toString() const { return String("192.168.4.1"); } };
+typedef enum { WIFI_FAST_SCAN=0, WIFI_ALL_CHANNEL_SCAN=1 } wifi_scan_method_t;
+typedef enum { WIFI_CONNECT_AP_BY_SIGNAL=0, WIFI_CONNECT_AP_BY_SECURITY=1 } wifi_sort_method_t;
 struct MockSta {
+    void setScanMethod(wifi_scan_method_t);
+    void setSortMethod(wifi_sort_method_t);
     bool started(); void *netif();
     bool connect(const char *, const char *, int32_t, const uint8_t *, bool);
     bool connect(const char *, wpa2_auth_method_t, const char *, const char *, const char *, const char *, const char *, const char *, int, int32_t, const uint8_t *, bool);

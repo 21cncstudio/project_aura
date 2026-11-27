@@ -11,6 +11,8 @@
 #include "config/AppConfig.h"
 #include "drivers/DfrOptionalGasSensor.h"
 #include "modules/DailyExtremaHistory.h"
+#include "modules/StorageManager.h"
+#include "ui/UiTimeZoneDraft.h"
 
 namespace {
 
@@ -1508,8 +1510,135 @@ void test_unreadable_boot_history_does_not_claim_ram_matches_card() {
     TEST_ASSERT_TRUE(storage.history_session_ready);
 }
 
+
+void check_timezone_form_browsing_preserves_daily_history(bool sd_ready) {
+    StorageManager preferences;
+    preferences.begin();
+    preferences.config().tz_name = "Europe/London";
+    TimeManager manager;
+    manager.begin(preferences);
+    setNowEpoch(1794603600); // Nov 13 21:00 UTC; positive-offset zones show Nov 14.
+    FakeDailyStorage sd;
+    sd.ready = sd_ready;
+    DailyExtremaHistory history;
+    history.begin(sd, true);
+    SensorData data;
+    set_basic_data(data, 500, 20.0f, 10.0f);
+    history.update(data, 1000);
+    TEST_ASSERT_EQUAL_UINT32(20261113, history.currentDayKey());
+    const uint32_t original_samples = history.currentSampleCount();
+    UiTimeZoneDraft draft;
+    draft.begin(manager);
+    const uint32_t steps = static_cast<uint32_t>(TIME_ZONE_COUNT) * 2U;
+    for (uint32_t i=0; i<steps; ++i) {
+        draft.adjust(manager, 1);
+        (void)draft.utcOffsetMinutes(manager);
+        advanceEpoch(1);
+        set_basic_data(data, 600+static_cast<int>(i), 21.0f, 11.0f);
+        history.update(data, 2000+i*1000);
+        TEST_ASSERT_EQUAL_UINT32(20261113, history.currentDayKey());
+        TEST_ASSERT_EQUAL_UINT32(0, history.pendingDayCount());
+        TEST_ASSERT_EQUAL_UINT32(0, history.droppedPendingDayCount());
+        TEST_ASSERT_EQUAL_UINT32(0, sd.prune_count);
+    }
+    TEST_ASSERT_FALSE(draft.hasChanges(manager));
+    TEST_ASSERT_EQUAL_UINT32(original_samples * (steps+1), history.currentSampleCount());
+    String csv;
+    TEST_ASSERT_TRUE(history.currentDayCsv(csv));
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, std::string(csv.c_str()).find("2026-11-13,co2,ppm,500,"));
+    TEST_ASSERT_EQUAL(std::string::npos, std::string(csv.c_str()).find("2026-11-14"));
+    TEST_ASSERT_EQUAL_STRING("Europe/London", preferences.config().tz_name.c_str());
+}
+
+void test_timezone_form_browsing_keeps_all_samples_and_csv_with_sd() {
+    check_timezone_form_browsing_preserves_daily_history(true);
+}
+
+void test_timezone_form_browsing_keeps_all_samples_without_sd() {
+    check_timezone_form_browsing_preserves_daily_history(false);
+}
+
+void test_zone_only_save_on_unset_clock_keeps_persisted_daily_history() {
+    FakeDailyStorage sd;
+    SensorData sample;
+    set_basic_data(sample, 700, 21.0f, 11.0f);
+    {
+        DailyExtremaHistory writer;
+        writer.begin(sd, true);
+        setNowEpoch(kDayOneNoon);
+        writer.update(sample, getMillis(), true);
+        setNowEpoch(kDayTwoNoon);
+        writer.update(sample, getMillis(), true);
+        writer.flush();
+    }
+    const auto csv_before = sd.text_files.at(DailyExtremaHistory::kDailyCsvPath);
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, csv_before.find("2026-06-27,"));
+    const auto snapshots_before = sd.binary_files;
+    StorageManager preferences;
+    preferences.begin();
+    preferences.config().tz_name = "America/New_York";
+    setNowEpoch(0);
+    TimeManager manager;
+    manager.begin(preferences);
+    UiTimeZoneDraft draft;
+    draft.begin(manager);
+    draft.adjust(manager, TimeManager::findTimezoneIndex("Europe/London") - manager.getTimezoneIndex());
+    TEST_ASSERT_TRUE(draft.save(manager, false, 2026, 1, 1, 0, 0));
+    DailyExtremaHistory reopened;
+    reopened.begin(sd, true);
+    reopened.update(sample, getMillis(), manager.isSystemTimeTrusted());
+    reopened.poll(getMillis());
+    TEST_ASSERT_FALSE(manager.isSystemTimeTrusted());
+    TEST_ASSERT_EQUAL_UINT32(0, sd.prune_count);
+    TEST_ASSERT_TRUE(csv_before == sd.text_files.at(DailyExtremaHistory::kDailyCsvPath));
+    TEST_ASSERT_TRUE(snapshots_before == sd.binary_files);
+}
+
+void test_westward_zone_change_preserves_csv_until_local_date_catches_up() {
+    StorageManager preferences;
+    preferences.begin();
+    preferences.config().tz_name = "Europe/London";
+    TimeManager manager;
+    manager.begin(preferences);
+    TEST_ASSERT_TRUE(manager.setLocalTime(2026, 11, 18, 1, 15));
+    FakeDailyStorage sd;
+    SensorData sample;
+    set_basic_data(sample, 800, 22.0f, 11.0f);
+    const std::string csv =
+        "date,metric,unit,min,min_time,max,max_time,sample_count\n"
+        "2026-11-17,co2,ppm,500,00:00:00,600,23:00:00,2\n";
+    sd.text_files[DailyExtremaHistory::kDailyCsvPath] = csv;
+    DailyExtremaHistory current;
+    current.begin(sd, true);
+    current.update(sample, getMillis(), manager.isSystemTimeTrusted());
+    const auto samples = current.currentSampleCount();
+    UiTimeZoneDraft form;
+    form.begin(manager);
+    form.adjust(manager, TimeManager::findTimezoneIndex("America/New_York") - manager.getTimezoneIndex());
+    TEST_ASSERT_TRUE(form.save(manager, false, 2026, 1, 1, 0, 0));
+    current.update(sample, getMillis(), true);
+    current.poll(getMillis());
+    current.flush();
+    TEST_ASSERT_EQUAL_UINT32(20261118U, current.currentDayKey());
+    TEST_ASSERT_EQUAL_UINT32(samples, current.currentSampleCount());
+    TEST_ASSERT_TRUE(sd.text_files.at(DailyExtremaHistory::kDailyCsvPath) == csv);
+    DailyExtremaHistory reopened;
+    reopened.begin(sd, true);
+    advanceEpoch(10);
+    reopened.update(sample, getMillis(), true);
+    TEST_ASSERT_EQUAL_UINT32(samples, reopened.currentSampleCount());
+    advanceEpoch(5 * 3600);
+    reopened.update(sample, getMillis(), true);
+    TEST_ASSERT_EQUAL_UINT32(20261118U, reopened.currentDayKey());
+    TEST_ASSERT_TRUE(reopened.currentSampleCount() > samples);
+    TEST_ASSERT_EQUAL_UINT32(0, sd.prune_count);
+    TEST_ASSERT_TRUE(sd.text_files.at(DailyExtremaHistory::kDailyCsvPath) == csv);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_westward_zone_change_preserves_csv_until_local_date_catches_up);
+    RUN_TEST(test_zone_only_save_on_unset_clock_keeps_persisted_daily_history);
     RUN_TEST(test_unreadable_boot_history_does_not_claim_ram_matches_card);
     RUN_TEST(test_recovery_keeps_ram_samples_and_pending_days_then_saves_once);
     RUN_TEST(test_daily_extrema_exports_sen0321_in_ppb);
@@ -1548,5 +1677,7 @@ int main(int, char **) {
     RUN_TEST(test_daily_extrema_pending_day_survives_reboot_and_retries);
     RUN_TEST(test_daily_extrema_replaces_partial_rows_for_same_day);
     RUN_TEST(test_daily_extrema_uses_older_snapshot_when_newest_is_corrupt);
+    RUN_TEST(test_timezone_form_browsing_keeps_all_samples_and_csv_with_sd);
+    RUN_TEST(test_timezone_form_browsing_keeps_all_samples_without_sd);
     return UNITY_END();
 }

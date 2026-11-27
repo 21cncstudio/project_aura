@@ -1,0 +1,23 @@
+# Pre-soak review of six recent firmware commits, 2026-11-16
+
+Owner accepted the measured masked-fill acceleration, requested both owned boards on the same firmware for normal runtime and another review of recent commits. Scope reviewed on main: 805d8d56, b8e1f2c5, 60f8bbe0, 59620718, 3e07370f and 68ff290e. This was a second pass by the same agent, not an independent reviewer. Runtime changes reviewed against their callers, pinned LVGL/SDK contracts and retained tests/hardware evidence. No broad common refactor included.
+
+## Finding fixed: P2 excessive Frame profiling evicts recent logs
+
+3e07370f unconditionally emitted INFO for every handler at least 100 ms, plus four rendered handlers after screen changes. Normal measured 7-inch refreshes exceed 100 ms even after acceleration, producing several unique Frame lines per second. Logger stores them in its 64-entry recent buffer; within tens of seconds ordinary startup/network context is evicted and serial output continues during normal runtime. The separate alert buffer retains warnings, so this is loss of recent diagnostic context and unnecessary workload, not erased fault counters.
+
+Fix: retain detailed stage accounting but emit INFO only for a handler at least 500 ms or invalid accounting, at most once per 60 seconds using 64-bit uptime. No sliding deadline on suppressed frames. Actual mutex/driver warnings and counters are independent and unchanged, including the 500 ms UI lock deadline. First exceptional record is immediate. The old first-four-screen-frame logging is removed; before/after measurement artifacts remain in qualification-5 and qualification-6. Three regression cases check normal-frame suppression, bounded frequency, first report at time zero, invalid accounting and long uptimes. Targeted 28/28 tests pass including timing, lock, wait and SD policy.
+
+## Other reviewed paths
+
+Masked fills: nonrotated/unmasked fast path returns before the new span loop; the remaining fill path has a valid mask. Each at-most-64-pixel source chunk is reversed into 64-byte stack storage; mapped destination stays within the clipped framebuffer span. Row stride, final partial chunk and unchanged stock alpha rounding are covered by 180 synthetic comparisons per configuration and 102 actual UI/effects frames. Images retain their former path. Ownership guards and two-buffer handoff unchanged; hardware stack margin exceeded 9KB. No additional finding in the changed renderer.
+
+Timing: event intervals are nested/exclusive and validated; callbacks are serialized under the LVGL mutex. External flush_ui_now refresh is under the same mutex and, outside timer accounting, is deliberately ignored. Logging occurs after mutex release. phase_now/owner_now remain snapshots rather than proof of whole-wait ownership; no claim of timing a completed historical failure. The immediate LVGL timeout detail and later aggregate UI heartbeat can describe one acquisition failure; retained as diagnostic context, not counted as two device failures.
+
+Optional SD: quiet absence requires never-seen identity, no-response state and successful cleanup; known-card timeout, CRC/invalid-response, cleanup failures and history overwrite safeguards retain fault behavior. Manual Reconnect remains available. First SDK mount errors stay observable. No format/delete is introduced.
+
+Optional gas/DAC: only initial normal address absence is neutral. Detected-once flags survive retries; driver/bus failures remain warnings/faults. Final bounded-absence message is informational and retry details debug. Unit tests exercise actual probe outcomes, not merely text matching.
+
+Time zones: browsing changes draft only; existing Save/Back commits the final zone. Zone-only save resynchronizes displayed clock fields instead of reinterpreting the old local time as UTC. Preview parses only the fixed catalog's rules without mutating process TZ. Bounds, northern/southern DST and rollover behavior are covered by retained TimeManager tests; the two POSIX buffers are 64 bytes. Older draft documentation showing -- is superseded by the later numeric-preview commit.
+
+No unresolved P1/P2 finding found in the other reviewed changes. This does not establish absence of all bugs: the final quiet candidate still requires both hardware installations and normal-runtime observation. Full native 1226 tests and renderer differential evidence from the prior unchanged runtime are reused; new logging policy adds three tested cases. Both final IDF builds, artifact identity, fresh backup/readback, history preservation and current HTTP/MQTT/HA state must be recorded in qualification-7. No public push or release performed.

@@ -2784,6 +2784,12 @@ bool lvgl_port_lock(int timeout_ms)
     return lvgl_port_lock_for(timeout_ms, LvglLockDiagnostics::Purpose::Runtime);
 }
 
+// Legacy LVGL 8 compatibility; active native profiles use the v9 diagnostics.
+bool lvgl_port_lock_named(int timeout_ms, const char *)
+{
+    return lvgl_port_lock(timeout_ms);
+}
+
 bool lvgl_port_lock_startup_logo(int timeout_ms)
 {
     // This explicit call site distinguishes bounded logo retries from normal

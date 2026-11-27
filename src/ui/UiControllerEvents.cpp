@@ -149,6 +149,12 @@ void UiController::on_rtc_detection_ds3231_event_cb(lv_event_t *e) { if (instanc
 void UiController::on_ntp_toggle_event_cb(lv_event_t *e) { if (instance_) instance_->on_ntp_toggle_event(e); }
 void UiController::on_tz_plus_event_cb(lv_event_t *e) { if (instance_) instance_->on_tz_plus_event(e); }
 void UiController::on_tz_minus_event_cb(lv_event_t *e) { if (instance_) instance_->on_tz_minus_event(e); }
+void UiController::mark_datetime_edited() {
+    datetime_input_error_ = false;
+    datetime_changed = true;
+    datetime_ui_dirty = true;
+}
+
 void UiController::on_set_time_hours_minus_event_cb(lv_event_t *e) { if (instance_) instance_->on_set_time_hours_minus_event(e); }
 void UiController::on_set_time_hours_plus_event_cb(lv_event_t *e) { if (instance_) instance_->on_set_time_hours_plus_event(e); }
 void UiController::on_set_time_minutes_minus_event_cb(lv_event_t *e) { if (instance_) instance_->on_set_time_minutes_minus_event(e); }
@@ -1981,6 +1987,8 @@ void UiController::on_time_date_event(lv_event_t *e) {
         return;
     }
     timeManager.syncInputsFromSystem(set_hour, set_minute, set_day, set_month, set_year);
+    timezone_draft_.begin(timeManager);
+    datetime_input_error_ = false;
     datetime_changed = false;
     datetime_ui_dirty = true;
     clock_ui_dirty = true;
@@ -2137,15 +2145,7 @@ void UiController::on_datetime_back_event(lv_event_t *e) {
         close_rtc_detection_overlay();
         WebHandlersRequestRestart();
     }
-    if (datetime_changed && !timeManager.isManualLocked(millis())) {
-        if (timeManager.setLocalTime(set_year, set_month, set_day, set_hour, set_minute)) {
-            LOGI("UI", "datetime auto-applied");
-            apply_auto_night_now();
-            clock_ui_dirty = true;
-            datetime_ui_dirty = true;
-        }
-    }
-    datetime_changed = false;
+    if (!save_datetime_form()) return;
     pending_screen_id = SCREEN_ID_PAGE_SETTINGS;
 }
 
@@ -2177,20 +2177,28 @@ void UiController::on_rtc_detection_ds3231_event(lv_event_t *e) {
     set_rtc_detection_pending_mode(Config::RtcMode::Ds3231);
 }
 
-void UiController::on_datetime_apply_event(lv_event_t *e) {
-    if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
-        return;
+bool UiController::save_datetime_form() {
+    const bool edit_clock = datetime_changed && !timeManager.isManualLocked(millis());
+    const bool edit_zone = timezone_draft_.hasChanges(timeManager);
+    if (!timezone_draft_.save(timeManager, edit_clock, set_year, set_month, set_day, set_hour, set_minute)) {
+        datetime_input_error_ = true;
+        datetime_ui_dirty = true;
+        return false;
     }
-    if (timeManager.isManualLocked(millis())) {
-        return;
-    }
-    if (!timeManager.setLocalTime(set_year, set_month, set_day, set_hour, set_minute)) {
-        return;
-    }
-    apply_auto_night_now();
-    clock_ui_dirty = true;
-    datetime_ui_dirty = true;
+    datetime_input_error_ = false;
     datetime_changed = false;
+    if (edit_clock || edit_zone) {
+        apply_auto_night_now();
+        clock_ui_dirty = true;
+        datetime_ui_dirty = true;
+    }
+    return true;
+}
+
+void UiController::on_datetime_apply_event(lv_event_t *e) {
+    if (lv_event_get_code(e) == LV_EVENT_CLICKED && !timeManager.isManualLocked(millis())) {
+        save_datetime_form();
+    }
 }
 
 void UiController::on_ntp_toggle_event(lv_event_t *e) {
@@ -2213,10 +2221,8 @@ void UiController::on_tz_plus_event(lv_event_t *e) {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
         return;
     }
-    timeManager.adjustTimezone(1);
-    timeManager.syncInputsFromSystem(set_hour, set_minute, set_day, set_month, set_year);
-    apply_auto_night_now();
-    clock_ui_dirty = true;
+    timezone_draft_.adjust(timeManager, 1);
+    datetime_input_error_ = false;
     datetime_ui_dirty = true;
 }
 
@@ -2224,10 +2230,8 @@ void UiController::on_tz_minus_event(lv_event_t *e) {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
         return;
     }
-    timeManager.adjustTimezone(-1);
-    timeManager.syncInputsFromSystem(set_hour, set_minute, set_day, set_month, set_year);
-    apply_auto_night_now();
-    clock_ui_dirty = true;
+    timezone_draft_.adjust(timeManager, -1);
+    datetime_input_error_ = false;
     datetime_ui_dirty = true;
 }
 
@@ -2239,8 +2243,7 @@ void UiController::on_set_time_hours_minus_event(lv_event_t *e) {
         return;
     }
     set_hour = (set_hour + 23) % 24;
-    datetime_changed = true;
-    datetime_ui_dirty = true;
+    mark_datetime_edited();
 }
 
 void UiController::on_set_time_hours_plus_event(lv_event_t *e) {
@@ -2251,8 +2254,7 @@ void UiController::on_set_time_hours_plus_event(lv_event_t *e) {
         return;
     }
     set_hour = (set_hour + 1) % 24;
-    datetime_changed = true;
-    datetime_ui_dirty = true;
+    mark_datetime_edited();
 }
 
 void UiController::on_set_time_minutes_minus_event(lv_event_t *e) {
@@ -2263,8 +2265,7 @@ void UiController::on_set_time_minutes_minus_event(lv_event_t *e) {
         return;
     }
     set_minute = (set_minute + 59) % 60;
-    datetime_changed = true;
-    datetime_ui_dirty = true;
+    mark_datetime_edited();
 }
 
 void UiController::on_set_time_minutes_plus_event(lv_event_t *e) {
@@ -2275,8 +2276,7 @@ void UiController::on_set_time_minutes_plus_event(lv_event_t *e) {
         return;
     }
     set_minute = (set_minute + 1) % 60;
-    datetime_changed = true;
-    datetime_ui_dirty = true;
+    mark_datetime_edited();
 }
 
 void UiController::on_set_date_day_minus_event(lv_event_t *e) {
@@ -2291,8 +2291,7 @@ void UiController::on_set_date_day_minus_event(lv_event_t *e) {
     if (set_day < 1) {
         set_day = max_day;
     }
-    datetime_changed = true;
-    datetime_ui_dirty = true;
+    mark_datetime_edited();
 }
 
 void UiController::on_set_date_day_plus_event(lv_event_t *e) {
@@ -2307,8 +2306,7 @@ void UiController::on_set_date_day_plus_event(lv_event_t *e) {
     if (set_day > max_day) {
         set_day = 1;
     }
-    datetime_changed = true;
-    datetime_ui_dirty = true;
+    mark_datetime_edited();
 }
 
 void UiController::on_set_date_month_minus_event(lv_event_t *e) {
@@ -2324,8 +2322,7 @@ void UiController::on_set_date_month_minus_event(lv_event_t *e) {
     }
     int max_day = TimeManager::daysInMonth(set_year, set_month);
     if (set_day > max_day) set_day = max_day;
-    datetime_changed = true;
-    datetime_ui_dirty = true;
+    mark_datetime_edited();
 }
 
 void UiController::on_set_date_month_plus_event(lv_event_t *e) {
@@ -2341,8 +2338,7 @@ void UiController::on_set_date_month_plus_event(lv_event_t *e) {
     }
     int max_day = TimeManager::daysInMonth(set_year, set_month);
     if (set_day > max_day) set_day = max_day;
-    datetime_changed = true;
-    datetime_ui_dirty = true;
+    mark_datetime_edited();
 }
 
 void UiController::on_set_date_year_minus_event(lv_event_t *e) {
@@ -2358,8 +2354,7 @@ void UiController::on_set_date_year_minus_event(lv_event_t *e) {
     }
     int max_day = TimeManager::daysInMonth(set_year, set_month);
     if (set_day > max_day) set_day = max_day;
-    datetime_changed = true;
-    datetime_ui_dirty = true;
+    mark_datetime_edited();
 }
 
 void UiController::on_set_date_year_plus_event(lv_event_t *e) {
@@ -2375,8 +2370,7 @@ void UiController::on_set_date_year_plus_event(lv_event_t *e) {
     }
     int max_day = TimeManager::daysInMonth(set_year, set_month);
     if (set_day > max_day) set_day = max_day;
-    datetime_changed = true;
-    datetime_ui_dirty = true;
+    mark_datetime_edited();
 }
 
 void UiController::on_alert_blink_event(lv_event_t *e) {

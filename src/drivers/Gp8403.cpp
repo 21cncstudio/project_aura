@@ -17,12 +17,17 @@ bool Gp8403::begin(uint8_t address) {
 }
 
 bool Gp8403::probe() {
+    last_probe_address_nack_ = false;
     if (address_ == 0) {
         return false;
     }
     // GP8403 documents write transactions but no register-read protocol.
     // Match DFRobot's current GP8XXX begin(): SLA+W followed by STOP only.
-    return I2C::probe(address_) == ESP_OK;
+    const esp_err_t err = I2C::probe(address_);
+    // AuraI2c normalizes an address NACK to ESP_FAIL; timeouts/host faults
+    // must not become the normal absence of an optional DAC.
+    last_probe_address_nack_ = err == ESP_FAIL;
+    return err == ESP_OK;
 }
 
 bool Gp8403::setOutputRange10V() {
