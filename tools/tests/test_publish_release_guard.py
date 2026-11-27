@@ -311,7 +311,7 @@ class PublishReleaseGuardTests(unittest.TestCase):
         self.assertLess(asset_preflight, asset_upload)
         self.assertLess(asset_upload, final_patch)
 
-    def test_seven_inch_external_publication_is_disabled_before_network(self):
+    def test_unqualified_seven_inch_version_is_rejected_before_network(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             assets = Path(temp_dir)
             create_release_directory(
@@ -321,7 +321,7 @@ class PublishReleaseGuardTests(unittest.TestCase):
             )
             result = invoke_publisher(assets, "-HardwareTarget", "aura-aq-7-v1")
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("disabled until the 7-inch profile", result.stderr)
+            self.assertIn("No qualified 7-inch GitHub OTA", result.stderr)
 
     def test_rejects_cross_target_identity_before_network(self):
         with tempfile.TemporaryDirectory() as temp_dir:

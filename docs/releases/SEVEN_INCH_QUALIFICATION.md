@@ -1,6 +1,14 @@
 # Aura AQ 7-inch firmware qualification
 
-Status: **NOT QUALIFIED FOR EXTERNAL PUBLICATION**
+## Stable 1.2.1 manual dashboard OTA, 2026-11-27
+
+The owner approved manual dashboard OTA for 7-inch controllers already migrated to 1.2.0 wiring and firmware. First-time migration uses USB. This approval applies only to build `bb0280c-7-dual-i2c`, source `bb0280c2cd13a71dea5e8d985707799ab02c563d`, target `aura-aq-7-v1`. The standalone OTA file has 3,408,160 bytes and SHA-256 `6d40b3b09665b76f9d1c6cbdd1df7539516e761191ed71d4619f89642104dbd1`.
+
+On a migrated controller already running the candidate, the user confirmed the upload on the physical display. The web OTA endpoint accepted all 3,408,160 bytes, the controller rebooted into the verified build, and its previous daily SD history remained intact. The partition CSV matches v1.2.0. A physical upgrade starting on v1.2.0 was not repeated for this candidate. The 4.3-inch image was qualified separately. Service OTA and Recovery remain outside this release.
+
+## Historical baseline for the 1.2.0 migration
+
+Status at the time of the following record: **NOT QUALIFIED FOR EXTERNAL PUBLICATION**
 
 The 7-inch source profile and local package path may be built and inspected,
 but the GitHub, Aura Admin, installer, and OTA publication gates must remain

@@ -43,8 +43,9 @@ $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $contract = Get-AuraHardwareContract -Environment $(
   if ($HardwareTarget -eq "aura-aq-v1") { "project_aura" } else { "project_aura_7" }
 )
-if ($contract.HardwareTarget -eq "aura-aq-7-v1") {
-  throw "External GitHub publication for aura-aq-7-v1 is disabled until the 7-inch profile is explicitly qualified for release."
+$isSevenInch = $contract.HardwareTarget -eq "aura-aq-7-v1"
+if ($isSevenInch -and $Version -ne "1.2.1") {
+  throw "No qualified 7-inch GitHub OTA for version $Version."
 }
 if (-not $AssetsDir) {
   $AssetsDir = Join-Path $root ("release-assets\{0}\{1}" -f $assetDirectoryTag, $HardwareTarget)
@@ -125,6 +126,18 @@ if ($releaseArtifacts.schema -ne "project-aura.release-artifacts.v1" -or
 $firmwareStamp = @($releaseArtifacts.files | Where-Object { $_.file_name -eq "firmware.bin" })
 if ($firmwareStamp.Count -ne 1) {
   throw "Post-build artifact identity must contain exactly one firmware.bin record."
+}
+
+# The manual OTA approval is specific to this release and binary.
+if ($isSevenInch) {
+  if ($releaseIdentity.source_commit -ne "bb0280c2cd13a71dea5e8d985707799ab02c563d" -or
+      $firmwareStamp[0].sha256 -ne "6d40b3b09665b76f9d1c6cbdd1df7539516e761191ed71d4619f89642104dbd1" -or
+      [long]$firmwareStamp[0].size_bytes -ne 3408160) {
+    throw "This 7-inch image does not match the qualified 1.2.1 artifact."
+  }
+  if ($AssetNames -and ($AssetNames.Count -ne 1 -or $AssetNames[0] -cne "project_aura_7-dual-i2c_1.2.1_ota_firmware.bin")) {
+    throw "Only the qualified 7-inch OTA application may be uploaded."
+  }
 }
 
 if (-not $AssetNames -or $AssetNames.Count -eq 0) {

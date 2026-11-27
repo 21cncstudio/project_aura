@@ -120,17 +120,14 @@ Boot.
 
 ## 3) Publish to GitHub Release
 
-Only the qualified 4.3-inch target may currently be published externally:
+Use the target-specific publisher for each approved OTA application. Keep a new release in draft until both expected assets are attached and verified. Example for 4.3-inch:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\publish_github_release.ps1 `
   -Version X.Y.Z -HardwareTarget aura-aq-v1 -SkipReleaseUpdate
 ```
 
-The publisher rejects `aura-aq-7-v1` locally, before credential lookup or any
-GitHub request. Do not remove that gate until
-[`SEVEN_INCH_QUALIFICATION.md`](SEVEN_INCH_QUALIFICATION.md) is complete and the
-unlock change has its own review.
+For 7-inch, the publisher accepts only the qualified, hash-pinned 1.2.1 manual OTA application. Other 7-inch builds remain closed. See [7-inch qualification](SEVEN_INCH_QUALIFICATION.md) and the [1.2.1 update instructions](v1.2.1.md).
 
 Notes:
 - `-SkipReleaseUpdate` preserves metadata on an already existing release. A new
