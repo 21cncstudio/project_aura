@@ -78,7 +78,10 @@ void test_no_space_readonly_and_busy_do_not_unmount() {
 
 void test_absent_optional_card_waits_for_manual_reconnect() {
     Backend b; b.mount_ok=false; SdCardManager sd; b.attach(sd);
+    TEST_ASSERT_FALSE(sd.optionalCardAbsent());
     TEST_ASSERT_FALSE(sd.begin(nullptr));
+    TEST_ASSERT_TRUE(sd.optionalCardAbsent());
+    TEST_ASSERT_TRUE(sd.status().optional_card_absent);
     TEST_ASSERT_FALSE(sd.status().recovery_pending);
     TEST_ASSERT_FALSE(sd.status().recovery_blocked);
     TEST_ASSERT_TRUE(sd.status().can_reconnect);
@@ -97,6 +100,12 @@ void test_absent_optional_card_waits_for_manual_reconnect() {
     sd.poll(millis(), false); sd.runRecoveryForTest();
     TEST_ASSERT_EQUAL_STRING("MMM", b.calls.c_str());
     TEST_ASSERT_TRUE(sd.isReady());
+    TEST_ASSERT_FALSE(sd.optionalCardAbsent());
+    b.mount_ok = false;
+    TEST_ASSERT_TRUE(sd.requestRecovery());
+    sd.poll(millis(), false); sd.runRecoveryForTest();
+    TEST_ASSERT_FALSE(sd.optionalCardAbsent());
+    TEST_ASSERT_FALSE(sd.status().optional_card_absent);
 }
 
 void test_ota_pause_retains_pending_request() {

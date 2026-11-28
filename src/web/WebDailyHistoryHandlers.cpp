@@ -173,6 +173,7 @@ void handleStatus(WebHandlerContext &context, bool ota_busy, const char *ota_bus
         const SdCardManager::Status status = context.sd_card->status();
         sd["state"] = SdCardPolicy::stateText(status.state);
         sd["optional"] = true;
+        sd["optional_card_absent"] = status.optional_card_absent;
         sd["mounted"] = status.mounted;
         sd["attempted"] = status.attempted;
         sd["ready"] = status.ready;

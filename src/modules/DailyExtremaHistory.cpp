@@ -557,9 +557,11 @@ bool DailyExtremaHistory::enqueuePendingDay(const PersistedState &state) {
     if (pending_count_ >= kMaxPendingDays) {
         const uint32_t dropped_day = pending_days_[0].day_key;
         removeOldestPendingDay();
-        ++dropped_pending_days_;
-        LOGE("DailyHistory", "pending queue full; dropped oldest day=%u",
-             static_cast<unsigned>(dropped_day));
+        if (!storage_ || !storage_->optionalCardAbsent()) {
+            ++dropped_pending_days_;
+            LOGE("DailyHistory", "pending queue full; dropped oldest day=%u",
+                 static_cast<unsigned>(dropped_day));
+        }
     }
     pending_days_[pending_count_++] = state;
     dirty_ = true;

@@ -25,6 +25,8 @@ public:
     virtual ~DailyHistoryStorage() = default;
 
     virtual bool isReady() const = 0;
+    // True only for a confirmed, normal boot without optional storage.
+    virtual bool optionalCardAbsent() const { return false; }
     // Successful boot-time restore (including an empty store) binds RAM to this media.
     virtual void noteHistorySessionReady() {}
     virtual bool fileInfo(const char *path, bool &exists, size_t &out_size) const = 0;

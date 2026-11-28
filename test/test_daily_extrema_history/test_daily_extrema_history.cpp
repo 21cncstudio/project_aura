@@ -9,6 +9,7 @@
 #include "ArduinoMock.h"
 #include "TimeMock.h"
 #include "config/AppConfig.h"
+#include "core/Logger.h"
 #include "drivers/DfrOptionalGasSensor.h"
 #include "modules/DailyExtremaHistory.h"
 #include "modules/StorageManager.h"
@@ -33,6 +34,7 @@ time_t local_epoch(int year, int month, int day, int hour, int minute) {
 class FakeDailyStorage final : public DailyHistoryStorage {
 public:
     bool ready = true;
+    bool optional_card_absent = false;
     bool history_session_ready = false;
     bool fail_append = false;
     bool fail_prune = false;
@@ -49,6 +51,7 @@ public:
     std::map<std::string, std::vector<uint8_t>> binary_files;
 
     bool isReady() const override { return ready; }
+    bool optionalCardAbsent() const override { return optional_card_absent; }
     void noteHistorySessionReady() override { history_session_ready = true; }
 
     bool fileInfo(const char *path, bool &exists, size_t &out_size) const override {
@@ -1448,6 +1451,60 @@ void test_daily_extrema_exports_sen0321_in_ppb() {
     TEST_ASSERT_TRUE(csv.find("2026-06-27,optional_gas,ppb,37,") != std::string::npos);
 }
 
+static void collectNineDays(DailyExtremaHistory &history) {
+    SensorData data{};
+    set_basic_data(data, 700, 21.0f, 10.0f);
+    for (int day = 0; day < 9; ++day) {
+        setNowEpoch(kDayOneNoon + day * 86400);
+        advanceMillis(1000);
+        history.update(data, getMillis());
+    }
+}
+
+void test_cardless_rollover_keeps_last_seven_days_for_late_card_without_an_alert() {
+    FakeDailyStorage storage;
+    storage.ready = false;
+    storage.optional_card_absent = true;
+    DailyExtremaHistory history;
+    history.begin(storage, true);
+    Logger::resetRecentForTest();
+    collectNineDays(history);
+    TEST_ASSERT_EQUAL_UINT8(7, history.pendingDayCount());
+    TEST_ASSERT_EQUAL_UINT32(20260628, history.oldestPendingDayKey());
+    TEST_ASSERT_EQUAL_UINT32(0, history.droppedPendingDayCount());
+    TEST_ASSERT_EQUAL_UINT32(0, Logger::latestRecentAlertSeq());
+
+    storage.ready = true;
+    storage.optional_card_absent = false;
+    history.storageRecovered();
+    for (int day = 0; day < 7; ++day) history.poll(getMillis());
+    TEST_ASSERT_EQUAL_UINT8(0, history.pendingDayCount());
+    const std::string &csv = storage.text_files[DailyExtremaHistory::kDailyCsvPath];
+    TEST_ASSERT_TRUE(csv.find("2026-06-27,") == std::string::npos);
+    for (const char *day : {"2026-06-28", "2026-06-29", "2026-06-30", "2026-07-01",
+                            "2026-07-02", "2026-07-03", "2026-07-04"}) {
+        const std::string row = std::string(day) + ",co2,ppm,";
+        TEST_ASSERT_TRUE(csv.find(row) != std::string::npos);
+        TEST_ASSERT_TRUE(csv.find(row) == csv.rfind(row));
+    }
+    TEST_ASSERT_EQUAL_UINT32(20260705, history.currentDayKey());
+}
+
+void test_overflow_after_storage_failure_reports_the_lost_day() {
+    FakeDailyStorage storage;
+    DailyExtremaHistory history;
+    history.begin(storage, true);
+    storage.ready = false;
+    Logger::resetRecentForTest();
+    collectNineDays(history);
+    TEST_ASSERT_EQUAL_UINT8(7, history.pendingDayCount());
+    TEST_ASSERT_EQUAL_UINT32(1, history.droppedPendingDayCount());
+    Logger::RecentEntry alerts[2]{};
+    TEST_ASSERT_EQUAL_UINT32(1, Logger::copyRecentAlerts(alerts, 2));
+    TEST_ASSERT_EQUAL(Logger::Error, alerts[0].level);
+    TEST_ASSERT_NOT_NULL(strstr(alerts[0].message, "dropped oldest day=20260627"));
+}
+
 void test_recovery_keeps_ram_samples_and_pending_days_then_saves_once() {
     FakeDailyStorage storage;
     DailyExtremaHistory history;
@@ -1640,6 +1697,8 @@ int main(int, char **) {
     RUN_TEST(test_westward_zone_change_preserves_csv_until_local_date_catches_up);
     RUN_TEST(test_zone_only_save_on_unset_clock_keeps_persisted_daily_history);
     RUN_TEST(test_unreadable_boot_history_does_not_claim_ram_matches_card);
+    RUN_TEST(test_cardless_rollover_keeps_last_seven_days_for_late_card_without_an_alert);
+    RUN_TEST(test_overflow_after_storage_failure_reports_the_lost_day);
     RUN_TEST(test_recovery_keeps_ram_samples_and_pending_days_then_saves_once);
     RUN_TEST(test_daily_extrema_exports_sen0321_in_ppb);
     RUN_TEST(test_daily_extrema_tracks_min_max_and_peak_times);

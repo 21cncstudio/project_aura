@@ -133,11 +133,26 @@ SdCardManager::~SdCardManager() {
 void SdCardManager::setState(SdCardPolicy::State state, const char *error, int32_t error_code) {
     lockStatus();
     state_ = state;
+    if (state == SdCardPolicy::State::Mounted || state == SdCardPolicy::State::Fault ||
+        state == SdCardPolicy::State::BoardUnavailable) {
+        card_or_fault_seen_ = true;
+    }
     last_error_ = error ? error : "";
     last_error_code_ = error_code;
     if (state == SdCardPolicy::State::Fault && error_code)
         captureFirstErrorLocked("mount", error, error_code, "esp");
     unlockStatus();
+}
+
+bool SdCardManager::optionalCardAbsentLocked() const {
+    return state_ == SdCardPolicy::State::NotDetected && !card_or_fault_seen_ && !cleanup_failed_;
+}
+
+bool SdCardManager::optionalCardAbsent() const {
+    lockStatus();
+    const bool absent = optionalCardAbsentLocked();
+    unlockStatus();
+    return absent;
 }
 
 DailyStorageFailureKind SdCardManager::classifyErrno(int error_code) {
@@ -679,6 +694,7 @@ SdCardManager::Status SdCardManager::status() const {
     Status result{};
     lockStatus();
     result.state = state_;
+    result.optional_card_absent = optionalCardAbsentLocked();
     result.mounted = mounted_;
     result.ready = isReady();
     result.attempted = attempted_;

@@ -36,6 +36,7 @@ public:
         SdCardPolicy::State state = SdCardPolicy::State::NotAttempted;
         bool mounted = false;
         bool attempted = false;
+        bool optional_card_absent = false;
         bool ready = false;
         bool can_reconnect = false;
         bool recovery_pending = false;
@@ -86,6 +87,7 @@ public:
     bool waitForRecoveryIdle(uint32_t timeout_ms) const;
     bool takeRecoverySuccess() { return recovered_.exchange(false); }
     bool isReady() const override { return mounted_.load() && !io_blocked_.load(); }
+    bool optionalCardAbsent() const override;
     void noteHistorySessionReady() override { history_session_ready_.store(true); }
 #ifdef UNIT_TEST
     // Hardware boundary only. Host tests use the real scheduling and file gates.
@@ -125,6 +127,7 @@ public:
 
 private:
     bool mountLocked();
+    bool optionalCardAbsentLocked() const;
     bool acceptMountedCard(uint32_t serial, uint32_t manufacturer, uint32_t oem,
                            bool history_present);
     bool unmountLocked();
@@ -188,6 +191,7 @@ private:
     mutable const char *first_error_domain_ = "";
     esp_panel::board::Board *board_ = nullptr;
     bool attempted_ = false;
+    bool card_or_fault_seen_ = false; // Boot lifetime, protected by the status lock.
     SdCardPolicy::State state_ = SdCardPolicy::State::NotAttempted;
     const char *last_error_ = "";
     int32_t last_error_code_ = 0;

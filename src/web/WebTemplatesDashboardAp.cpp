@@ -1905,7 +1905,9 @@ function renderSdHistoryStatus(payload) {
   const sdState = typeof sd.state === 'string'
     ? sd.state
     : (mounted ? 'mounted' : (attempted ? 'fault' : 'not_attempted'));
-  const sdFault = sdState === 'fault' || sdState === 'manager_unavailable';
+  const optionalCardAbsent = sdState === 'not_detected' && sd.optional_card_absent !== false;
+  const sdFault = sdState === 'fault' || sdState === 'manager_unavailable' ||
+    (sdState === 'not_detected' && !optionalCardAbsent);
   const dailyCsv = files.daily_csv || null;
   const stateFile = files.current_day_state || null;
   const lastError = typeof sd.last_error === 'string' ? sd.last_error : '';
@@ -1928,7 +1930,7 @@ function renderSdHistoryStatus(payload) {
   } else if (mounted) {
     statusText = sd.write_verification_pending === true ? 'Mounted - awaiting save' : (runtimeFault ? 'Mounted - degraded' : 'Mounted');
     statusClass = runtimeFault ? 'err' : 'ok';
-  } else if (sdState === 'not_detected') {
+  } else if (optionalCardAbsent) {
     statusText = 'Not detected';
   } else if (sdState === 'board_unavailable') {
     statusText = 'Unavailable';
@@ -1947,7 +1949,7 @@ function renderSdHistoryStatus(payload) {
   const pendingText = pendingDays > 0
     ? String(pendingDays) + ' (oldest ' + formatDayKey(Number(daily.oldest_pending_day || 0)) + ')'
     : '0';
-  setInfoValue('sd-pending-days', pendingText, pendingDays > 0 ? 'warn' : 'ok');
+  setInfoValue('sd-pending-days', pendingText, optionalCardAbsent ? '' : (pendingDays > 0 ? 'warn' : 'ok'));
   setInfoValue('sd-state-file', formatFileStatus(stateFile), stateFile && stateFile.error ? 'err' : (stateFile && stateFile.exists === true ? 'ok' : ''));
   setInfoValue('sd-daily-csv', formatFileStatus(dailyCsv), dailyCsv && dailyCsv.error ? 'err' : (dailyCsv && dailyCsv.exists === true ? 'ok' : ''));
   setInfoValue('sd-last-write',
@@ -1987,7 +1989,7 @@ function renderSdHistoryStatus(payload) {
        'SD reconnect scheduled' + (retry ? ' in ' + retry + ' s.' : '.') + ' Measurements continue in memory.'), 'warn');
   } else if (mounted && !ready) {
     setSdNote(lastError || 'SD history is paused. Export current day before restarting.', 'warn');
-  } else if (sdState === 'not_detected') {
+  } else if (optionalCardAbsent) {
     setSdNote('Optional SD card not detected. Device continues without SD history.', '');
   } else if (sdState === 'board_unavailable') {
     setSdNote('SD storage unavailable because the board did not initialize.', 'warn');
