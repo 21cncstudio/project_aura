@@ -30,7 +30,16 @@ function Test-AuraStableVersion {
   param([string]$Version)
 
   return -not [string]::IsNullOrWhiteSpace($Version) -and
-         $Version -match '^\d+(?:\.\d+)+$'
+         $Version -cmatch '^\d+\.\d+\.\d+(?:-r(?:[2-9]|[1-9]\d+))?$'
+}
+
+function Get-AuraFirmwareSourceVersion {
+  param([string]$Version)
+
+  if (Test-AuraStableVersion -Version $Version) {
+    return $Version -creplace '-r\d+$', ''
+  }
+  return $Version
 }
 
 function Get-AuraEffectiveVersion {
@@ -62,7 +71,7 @@ function Assert-AuraReleaseChannelVersion {
   switch ($Channel) {
     "stable" {
       if (-not (Test-AuraStableVersion -Version $Version)) {
-        throw "Stable releases require an exact X.Y.Z version without a prerelease suffix."
+        throw "Stable releases require X.Y.Z or a numbered revision such as X.Y.Z-r2."
       }
     }
     "beta" {

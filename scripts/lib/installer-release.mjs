@@ -67,9 +67,13 @@ export function validateGeneratedBuildId({ buildId, commit, environment }) {
   return buildId;
 }
 
+export function isStableReleaseVersion(version) {
+  return /^\d+\.\d+\.\d+(?:-r(?:[2-9]|[1-9]\d+))?$/.test(version);
+}
+
 export function effectiveReleaseVersion(version, buildId) {
   const validated = validateVersion(version);
-  if (/^\d+(?:\.\d+)+$/.test(validated)) return validated;
+  if (isStableReleaseVersion(validated)) return validated;
   return validateVersion(`${validated}-${buildId}`);
 }
 

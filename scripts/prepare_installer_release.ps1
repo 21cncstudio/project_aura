@@ -4,6 +4,7 @@ param(
   [ValidateSet("stable", "beta", "recovery")][string]$Channel = "stable",
   [string]$KeyDirectory = (Join-Path $env:USERPROFILE ".project_aura\signing"),
   [string]$OutputRoot = "release-assets",
+  [string]$SourceRoot,
   [ValidateSet("idf", "platformio")][string]$BuildSystem = "idf",
   [string]$IdfPath = $env:IDF_PATH,
   [string]$ToolsPath = $env:IDF_TOOLS_PATH,
@@ -20,14 +21,19 @@ $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Security
 . (Join-Path $PSScriptRoot "release_identity.ps1")
 
-$root = Resolve-Path (Join-Path $PSScriptRoot "..")
+$toolRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+if (!$SourceRoot) { $SourceRoot = $toolRoot }
+$root = Resolve-Path -LiteralPath $SourceRoot
+if ($root.Path -ne $toolRoot -and !$SkipBuild) {
+  throw "An external source checkout requires an existing stamped build and -SkipBuild."
+}
 if ($Channel -eq "recovery") {
   throw "Recovery packaging is disabled until its binary is bound to a dedicated post-build artifact identity and physically qualified."
 }
 Assert-AuraReleaseChannelVersion -Channel $Channel -Version $Version
 $privatePath = Join-Path $KeyDirectory "installer-release-private-key.dpapi"
 $metadataPath = Join-Path $KeyDirectory "installer-release-key.json"
-$notesPath = Join-Path $root ("docs\releases\v{0}.md" -f $Version)
+$notesPath = Join-Path $PSScriptRoot ("../docs/releases/v{0}.md" -f $Version)
 $platformioIni = Join-Path $root "platformio.ini"
 $node = $NodePath
 if (-not $node) {
@@ -58,6 +64,10 @@ try {
       throw "Git working tree is dirty. Commit or stash changes before creating a signed release."
     }
   }
+  if ($root.Path -ne $toolRoot) {
+    $toolStatus = @(& git -C $toolRoot status --porcelain)
+    if ($LASTEXITCODE -ne 0 -or $toolStatus.Count) { throw "Packaging tools must be in a clean Git checkout." }
+  }
   $commit = (& git rev-parse HEAD).Trim()
   if ($LASTEXITCODE -ne 0 -or $commit -notmatch "^[a-f0-9]{40}$") {
     throw "Could not resolve the source Git commit."
@@ -76,7 +86,7 @@ if (-not (Test-Path $notesPath)) {
 if (Test-Path $platformioIni) {
   $iniText = Get-Content -Raw -LiteralPath $platformioIni
   $match = [regex]::Match($iniText, '-DAPP_VERSION=\\?"?([0-9A-Za-z._-]+)\\?"?')
-  if ($match.Success -and $match.Groups[1].Value -ne $Version) {
+  if ($match.Success -and $match.Groups[1].Value -cne (Get-AuraFirmwareSourceVersion $Version)) {
     throw "Requested version $Version does not match platformio.ini version $($match.Groups[1].Value)."
   }
 }
@@ -94,6 +104,7 @@ try {
     Env = $Env
     Version = $Version
     OutputRoot = $OutputRoot
+    SourceRoot = $root.Path
     SkipWebInstallerSync = $true
     BuildSystem = $BuildSystem
     IdfPath = $IdfPath

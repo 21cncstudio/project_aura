@@ -161,6 +161,9 @@ test("new package identities reject the retired seven-inch profile and suffix", 
 
 test("effective release versions keep Stable fixed and bind prereleases to build identity", () => {
   assert.equal(effectiveReleaseVersion("1.1.6", "0123456"), "1.1.6");
+  for (const build of ["e886a2a", "e886a2a-7-dual-i2c"]) {
+    assert.equal(effectiveReleaseVersion("1.2.1-r2", build), "1.2.1-r2");
+  }
   assert.equal(
     effectiveReleaseVersion("1.1.6-beta", "0123456-7-dual-i2c"),
     "1.1.6-beta-0123456-7-dual-i2c",

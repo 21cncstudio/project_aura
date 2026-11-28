@@ -8,6 +8,7 @@ import {
   SIGNATURE_SCHEMA,
   describeAsset,
   effectiveReleaseVersion,
+  isStableReleaseVersion,
   signatureBytes,
   validateCanonicalReleaseManifests,
   validateGeneratedBuildId,
@@ -49,10 +50,10 @@ if (!["stable", "beta"].includes(channel)) {
   }
   throw new Error(`Unsupported release channel: ${channel}`);
 }
-if (channel === "stable" && requestedVersion.includes("-")) {
-  throw new Error("Stable releases require an exact X.Y.Z version without a prerelease suffix.");
+if (channel === "stable" && !isStableReleaseVersion(requestedVersion)) {
+  throw new Error("Stable releases require X.Y.Z or a numbered revision such as X.Y.Z-r2.");
 }
-if (channel === "beta" && !requestedVersion.includes("-")) {
+if (channel === "beta" && isStableReleaseVersion(requestedVersion)) {
   throw new Error("Beta releases require an explicit prerelease suffix, for example X.Y.Z-beta.");
 }
 if (!/^[a-f0-9]{40}$/i.test(commit)) throw new Error("Source commit must be a full Git SHA.");

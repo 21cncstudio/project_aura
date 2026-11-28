@@ -5,8 +5,9 @@
   - Stable: `-DAPP_VERSION=\"X.Y.Z\"`
   - Beta: `-DAPP_VERSION=\"X.Y.Z-beta\"`
 
-The release channel and version shape are bound together. Stable rejects a
-prerelease suffix, while Beta requires one.
+Use X.Y.Z-r2 for a second Stable release of the same firmware version. Revision numbers start at 2. The package, tag and OTA filename include the revision. The device reports X.Y.Z and its exact build ID. Beta requires a prerelease suffix.
+
+To package already qualified binaries from a clean checkout, pass its path as `-SourceRoot` to `prepare_installer_release.ps1` with `-SkipBuild`. The artifact stamp and checkout HEAD must match. Keep the release notes in the packaging checkout.
 
 ## 2) Create the Aura Admin package
 

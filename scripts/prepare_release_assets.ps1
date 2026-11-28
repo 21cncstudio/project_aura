@@ -5,6 +5,7 @@ param(
   [string]$Repo = "21cncstudio/project_aura",
   [string]$Tag,
   [string]$OutputRoot = "release-assets",
+  [string]$SourceRoot,
   [ValidateSet("idf", "platformio")][string]$BuildSystem = "idf",
   [string]$IdfPath = $env:IDF_PATH,
   [string]$ToolsPath = $env:IDF_TOOLS_PATH,
@@ -49,7 +50,12 @@ function Invoke-Platformio {
   }
 }
 
-$root = Resolve-Path (Join-Path $PSScriptRoot "..")
+$toolRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+if (!$SourceRoot) { $SourceRoot = $toolRoot }
+$root = Resolve-Path -LiteralPath $SourceRoot
+if ($root.Path -ne $toolRoot -and !$SkipBuild) {
+  throw "An external source checkout requires an existing stamped build and -SkipBuild."
+}
 $platformioIni = Join-Path $root "platformio.ini"
 $layout = Get-AuraReleaseBuildLayout -RepositoryRoot $root -Environment $Env -BuildSystem $BuildSystem
 $buildDir = $layout.Directory
@@ -65,7 +71,7 @@ if (Test-Path $platformioIni) {
 
 if (-not $Version) {
   $Version = $configuredVersion
-} elseif ($configuredVersion -and $Version -ne $configuredVersion) {
+} elseif ($configuredVersion -and (Get-AuraFirmwareSourceVersion $Version) -cne $configuredVersion) {
   throw "Requested version $Version does not match platformio.ini version $configuredVersion."
 }
 
@@ -224,7 +230,7 @@ $releaseIdentity = [ordered]@{
 }
 $releaseIdentity | ConvertTo-Json -Depth 4 | Set-Content -Encoding Ascii (Join-Path $outDir "release-identity.json")
 
-$releaseNotes = Join-Path $root ("docs\\releases\\v{0}.md" -f $Version)
+$releaseNotes = Join-Path $PSScriptRoot ("../docs/releases/v{0}.md" -f $Version)
 if (Test-Path $releaseNotes) {
   Copy-Item -Force $releaseNotes (Join-Path $outDir ("release-notes-v{0}.md" -f $Version))
 }

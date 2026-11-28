@@ -1,5 +1,9 @@
 # Aura AQ 7-inch firmware qualification
 
+## Stable 1.2.1 revision 2, 2026-11-28
+
+Both display sizes completed dashboard OTA from the first Stable 1.2.1 build to source `e886a2af90aae8317e390462ff97b09dda1ed590`. The 7-inch device booted `e886a2a-7-dual-i2c`, remounted its SD card, and retained the 66,703-byte daily CSV. Both devices reported their expected model and healthy display and touch diagnostics. This run used physical update confirmation. The original 1.2.0 wiring and first-migration instructions still apply.
+
 ## Stable 1.2.1 manual dashboard OTA, 2026-11-27
 
 The owner approved manual dashboard OTA for 7-inch controllers already migrated to 1.2.0 wiring and firmware. First-time migration uses USB. This approval applies only to build `bb0280c-7-dual-i2c`, source `bb0280c2cd13a71dea5e8d985707799ab02c563d`, target `aura-aq-7-v1`. The standalone OTA file has 3,408,160 bytes and SHA-256 `6d40b3b09665b76f9d1c6cbdd1df7539516e761191ed71d4619f89642104dbd1`.

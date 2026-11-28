@@ -44,7 +44,11 @@ $contract = Get-AuraHardwareContract -Environment $(
   if ($HardwareTarget -eq "aura-aq-v1") { "project_aura" } else { "project_aura_7" }
 )
 $isSevenInch = $contract.HardwareTarget -eq "aura-aq-7-v1"
-if ($isSevenInch -and $Version -ne "1.2.1") {
+$sevenInchArtifacts = @{
+  "1.2.1" = @("bb0280c2cd13a71dea5e8d985707799ab02c563d", "6d40b3b09665b76f9d1c6cbdd1df7539516e761191ed71d4619f89642104dbd1", 3408160)
+  "1.2.1-r2" = @("e886a2af90aae8317e390462ff97b09dda1ed590", "751d5c4f5aa74052f82af08f3afcf74d0ca116f52c32e1f969a420c0908a9026", 3408400)
+}
+if ($isSevenInch -and !$sevenInchArtifacts.ContainsKey($Version)) {
   throw "No qualified 7-inch GitHub OTA for version $Version."
 }
 if (-not $AssetsDir) {
@@ -130,12 +134,13 @@ if ($firmwareStamp.Count -ne 1) {
 
 # The manual OTA approval is specific to this release and binary.
 if ($isSevenInch) {
-  if ($releaseIdentity.source_commit -ne "bb0280c2cd13a71dea5e8d985707799ab02c563d" -or
-      $firmwareStamp[0].sha256 -ne "6d40b3b09665b76f9d1c6cbdd1df7539516e761191ed71d4619f89642104dbd1" -or
-      [long]$firmwareStamp[0].size_bytes -ne 3408160) {
+  $pinned = $sevenInchArtifacts[$Version]
+  if ($releaseIdentity.source_commit -ne $pinned[0] -or
+      $firmwareStamp[0].sha256 -ne $pinned[1] -or
+      [long]$firmwareStamp[0].size_bytes -ne $pinned[2]) {
     throw "This 7-inch image does not match the qualified 1.2.1 artifact."
   }
-  if ($AssetNames -and ($AssetNames.Count -ne 1 -or $AssetNames[0] -cne "project_aura_7-dual-i2c_1.2.1_ota_firmware.bin")) {
+  if ($AssetNames -and ($AssetNames.Count -ne 1 -or $AssetNames[0] -cne "project_aura_7-dual-i2c_${displayVersion}_ota_firmware.bin")) {
     throw "Only the qualified 7-inch OTA application may be uploaded."
   }
 }
