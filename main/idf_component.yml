@@ -10,6 +10,7 @@ dependencies:
   espressif/esp_lcd_touch: "==1.2.1"
   espressif/esp_lcd_touch_gt911: "==1.2.1"
   espressif/esp-lib-utils: "==0.3.0"
+  joltwallet/littlefs: "==1.22.3"
   lvgl/lvgl: "==9.6.0~1"
   bblanchon/arduinojson: "==7.4.3"
   espressif/mqtt: "^1.0.0"
