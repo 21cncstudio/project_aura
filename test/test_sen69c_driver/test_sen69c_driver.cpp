@@ -187,6 +187,7 @@ void test_co2_signed_invalid_marker_does_not_become_32767ppm() {
     TEST_ASSERT_TRUE(data.hcho_valid); TEST_ASSERT_FLOAT_WITHIN(.01f,3276.7f,data.hcho);
 }
 void test_co2_and_hcho_warmup_are_independent() {
+    setMillis((uint64_t{1} << 32) + 100);
     Sen69c sensor; start(sensor); frame();
     TEST_ASSERT_TRUE(sensor.isCo2WarmupActive()); TEST_ASSERT_TRUE(sensor.isHchoWarmupActive());
     setMillis(sensor.start_ms_+25000); SensorData data; pollFrame(sensor,data);
@@ -194,6 +195,21 @@ void test_co2_and_hcho_warmup_are_independent() {
     TEST_ASSERT_FALSE(sensor.isCo2WarmupActive()); TEST_ASSERT_TRUE(sensor.isHchoWarmupActive());
     TEST_ASSERT_TRUE(sensor.isWarmupActive());
 }
+void test_sen69c_continuous_samples_survive_millis_wrap() {
+    Sen69c sensor;
+    start(sensor);
+    frame();
+    SensorData data;
+    for (const uint64_t elapsed : {uint64_t{400000}, (uint64_t{1} << 32) + 2000}) {
+        setMillis(sensor.start_ms_ + elapsed);
+        pollFrame(sensor, data);
+        TEST_ASSERT_TRUE_MESSAGE(data.co2_valid, "SEN69C suppressed a healthy CO2 sample");
+        TEST_ASSERT_TRUE_MESSAGE(data.hcho_valid, "SEN69C suppressed a healthy HCHO sample");
+        TEST_ASSERT_FALSE(sensor.isWarmupActive());
+        TEST_ASSERT_FALSE(sensor.conditioning());
+    }
+}
+
 void test_missing_measurements_do_not_show_warmup_forever() {
     Sen69c sensor; start(sensor); setMillis(sensor.start_ms_+63000);
     TEST_ASSERT_FALSE(sensor.isCo2WarmupActive()); TEST_ASSERT_FALSE(sensor.isHchoWarmupActive());
@@ -387,7 +403,7 @@ void test_post_control_restart_failure_obeys_guard_then_recovers() {
     TEST_ASSERT_TRUE(sensor.isOk()); TEST_ASSERT_TRUE(sensor.isCo2WarmupActive());
 }
 void test_sticky_co2_error_recovers_after_clear_and_two_clean_status_reads() {
-    Sen69c sensor; start(sensor); frame(); setMillis(sensor.start_ms_ + 61000);
+    Sen69c sensor; start(sensor); frame(); setMillis(sensor.start_ms_ + (uint64_t{1} << 31));
     const uint16_t fault[] = {0, 1U << 12};
     response(0xD206, fault, 2); response(0xD210, fault, 2);
     const auto resets = I2cMock::sensorCommandCount(0x6B, 0xD304);
@@ -452,6 +468,7 @@ int main(int,char**) {
     RUN_TEST(test_decode_sen69c_hcho_and_co2_are_separate_words);
     RUN_TEST(test_co2_signed_invalid_marker_does_not_become_32767ppm);
     RUN_TEST(test_co2_and_hcho_warmup_are_independent);
+    RUN_TEST(test_sen69c_continuous_samples_survive_millis_wrap);
     RUN_TEST(test_missing_measurements_do_not_show_warmup_forever);
     RUN_TEST(test_bad_measurement_crc_preserves_last_sample);
     RUN_TEST(test_co2_error_bit_12_does_not_invalidate_healthy_hcho);

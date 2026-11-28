@@ -7,6 +7,7 @@
 #include "Sfa30.h"
 
 #include <cmath>
+#include "core/MonotonicClock.h"
 
 #include "config/AppConfig.h"
 #include "core/BootState.h"
@@ -29,12 +30,10 @@ bool Sfa30::begin() {
     ok_ = true;
     measuring_ = false;
     measurement_state_unknown_ = sfa30StateUnknownAfterBoot();
-    warmup_active_ = boot_peripherals_may_have_lost_power;
     data_valid_ = false;
     has_new_data_ = false;
     last_hcho_ppb_ = 0.0f;
     last_poll_ms_ = 0;
-    warmup_deadline_ms_ = warmup_active_ ? Config::SFA30_POWERUP_SUPPRESS_MS : 0;
     last_data_ms_ = 0;
     fail_count_ = 0;
     status_ = Status::Absent;
@@ -200,10 +199,8 @@ CooperativeStart::Result Sfa30::pollLateStart(uint32_t now_ms) {
 }
 
 bool Sfa30::isWarmupActive() const {
-    if (!warmup_active_) {
-        return false;
-    }
-    return static_cast<int32_t>(millis() - warmup_deadline_ms_) < 0;
+    return boot_peripherals_may_have_lost_power &&
+           MonotonicClock::millis64() < Config::SFA30_POWERUP_SUPPRESS_MS;
 }
 
 bool Sfa30::stop() {

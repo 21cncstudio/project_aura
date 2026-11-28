@@ -40,6 +40,24 @@ void setUp() {
 
 void tearDown() {}
 
+void test_sen66_gas_warmup_expires_once_across_millis_wrap() {
+    I2cMock::setDevicePresent(Config::SEN66_ADDR, true);
+    RealSen66 sensor;
+    TEST_ASSERT_TRUE(sensor.begin());
+    sensor.beginLateStart(true);
+    for (unsigned i = 0; i < 300 && sensor.isBusy(); ++i) {
+        sensor.pollLateStart(millis());
+        advanceMillis(20);
+    }
+    TEST_ASSERT_TRUE(sensor.isOk());
+    TEST_ASSERT_TRUE(sensor.isWarmupActive());
+    const uint64_t started = getMillis();
+    setMillis(started + Config::SEN66_GAS_WARMUP_MS);
+    TEST_ASSERT_FALSE(sensor.isWarmupActive());
+    setMillis(started + (uint64_t{1} << 32));
+    TEST_ASSERT_FALSE_MESSAGE(sensor.isWarmupActive(), "SEN66 repeated completed gas warmup");
+}
+
 void test_real_sen66_device_reset_clears_co2_smoother_ring() {
     I2cMock::setDevicePresent(Config::SEN66_ADDR, true);
 
@@ -335,6 +353,7 @@ void test_real_sen66_cooperative_final_asc_failure_waits_and_reads_status() {
 
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_sen66_gas_warmup_expires_once_across_millis_wrap);
     RUN_TEST(test_real_sen66_device_reset_clears_co2_smoother_ring);
     RUN_TEST(test_real_sen66_apply_temp_offset_params_includes_base_self_heating);
     RUN_TEST(test_real_sen66_read_values_applies_remaining_temp_correction_when_hw_offset_is_stale);

@@ -243,6 +243,16 @@ void test_real_sfa30_reports_warmup_only_during_first_powerup_10_seconds() {
 
     setMillis(Config::SFA30_POWERUP_SUPPRESS_MS);
     TEST_ASSERT_FALSE(sfa.isWarmupActive());
+
+    const uint32_t half_range = uint32_t{1} << 31;
+    setMillis(Config::SFA30_POWERUP_SUPPRESS_MS + half_range - Config::SFA3X_POLL_MS);
+    sfa.poll();
+    TEST_ASSERT_FALSE(sfa.isWarmupActive());
+    setMillis(Config::SFA30_POWERUP_SUPPRESS_MS + half_range);
+    sfa.poll();
+    TEST_ASSERT_FALSE_MESSAGE(sfa.isWarmupActive(), "SFA30 re-entered power-up warmup at the half-range boundary");
+    setMillis((uint64_t{1} << 32) + 0x100U);
+    TEST_ASSERT_FALSE(sfa.isWarmupActive());
 }
 
 void test_real_sfa30_warm_restart_does_not_report_powerup_warmup() {

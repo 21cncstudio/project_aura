@@ -99,7 +99,7 @@ private:
     uint32_t last_status_ms_ = 0;
     uint8_t fail_count_ = 0;
     uint32_t status_last_ = 0;
-    uint32_t measure_start_ms_ = 0;
+    int64_t measure_start_ms_ = -1;
     uint32_t last_pressure_ms_ = 0;
     uint16_t last_pressure_hpa_ = 0;
     uint8_t pressure_fail_count_ = 0;

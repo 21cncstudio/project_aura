@@ -5,6 +5,7 @@
 // Purchase a Commercial License: see COMMERCIAL_LICENSE_SUMMARY.md
 
 #include "Sen66.h"
+#include "core/MonotonicClock.h"
 #include <cmath>
 #include <string.h>
 #include "core/BootState.h"
@@ -38,7 +39,7 @@ bool Sen66::begin() {
     last_status_ms_ = 0;
     fail_count_ = 0;
     status_last_ = 0;
-    measure_start_ms_ = 0;
+    measure_start_ms_ = -1;
     last_pressure_ms_ = 0;
     last_pressure_hpa_ = 0;
     pressure_fail_count_ = 0;
@@ -245,7 +246,7 @@ bool Sen66::deviceReset() {
     delay(Config::SEN66_DEVICE_RESET_DELAY_MS);
     ok_ = false;
     measuring_ = false;
-    measure_start_ms_ = 0;
+    measure_start_ms_ = -1;
     last_voc_state_save_ms_ = 0;
     temp_offset_hw_active_ = false;
     temp_offset_hw_value_ = 0.0f;
@@ -273,10 +274,10 @@ float Sen66::desiredTempCorrectionC() const {
 }
 
 bool Sen66::isWarmupActive() const {
-    if (!ok_ || !measuring_ || measure_start_ms_ == 0) {
+    if (!ok_ || !measuring_ || measure_start_ms_ < 0) {
         return false;
     }
-    return (millis() - measure_start_ms_) < Config::SEN66_GAS_WARMUP_MS;
+    return (MonotonicClock::millis64() - measure_start_ms_) < Config::SEN66_GAS_WARMUP_MS;
 }
 
 int Sen66::smoothCo2(int new_val) {
@@ -463,8 +464,8 @@ bool Sen66::startMeasurement() {
     delay(Config::SEN66_START_DELAY_MS);
     measuring_ = true;
     measurement_state_unknown_ = false;
-    if (measure_start_ms_ == 0) {
-        measure_start_ms_ = millis();
+    if (measure_start_ms_ < 0) {
+        measure_start_ms_ = MonotonicClock::millis64();
     }
     last_voc_state_save_ms_ = millis();
     return true;
@@ -676,8 +677,8 @@ CooperativeStart::Result Sen66::finishLateStart(bool success, uint32_t now_ms) {
     }
     measuring_ = true;
     measurement_state_unknown_ = false;
-    if (measure_start_ms_ == 0) {
-        measure_start_ms_ = now_ms;
+    if (measure_start_ms_ < 0) {
+        measure_start_ms_ = MonotonicClock::millis64();
     }
     last_voc_state_save_ms_ = now_ms;
     asc_default_known_ = false;
@@ -753,7 +754,7 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
             }
             measuring_ = false;
             measurement_state_unknown_ = false;
-            measure_start_ms_ = 0;
+            measure_start_ms_ = -1;
             last_voc_state_save_ms_ = 0;
             temp_offset_hw_active_ = false;
             temp_offset_hw_value_ = 0.0f;

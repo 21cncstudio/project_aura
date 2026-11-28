@@ -70,11 +70,12 @@ private:
     bool hcho_new_ = false;
     float temp_offset_ = 0, humidity_offset_ = 0, applied_offset_ = 0, hcho_ = 0;
     VocRecord voc_{};
-    uint32_t start_ms_ = 0, reset_ms_ = 0, gas_start_ms_ = 0, due_ms_ = 0;
-    uint32_t unknown_since_ms_ = 0;
+    int64_t start_ms_ = 0, gas_start_ms_ = 0, unknown_since_ms_ = 0;
+    uint32_t reset_ms_ = 0, due_ms_ = 0;
     uint32_t last_poll_ms_ = 0, last_data_ms_ = 0, hcho_last_ms_ = 0;
     uint32_t last_voc_ms_ = 0, last_pressure_ms_ = 0, status_ = 0;
-    uint32_t status_clear_due_ms_ = 0, errors_absent_once_ = 0;
+    int64_t status_clear_due_ms_ = 0;
+    uint32_t errors_absent_once_ = 0;
     uint8_t failures_ = 0;
     int acquired_co2_ = 0;
     uint32_t pm05_last_ms_ = 0;

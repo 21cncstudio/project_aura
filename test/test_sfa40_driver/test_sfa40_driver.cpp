@@ -437,6 +437,20 @@ void test_real_sfa40_waits_minimum_startup_delay_before_first_read() {
     sfa.poll();
     TEST_ASSERT_TRUE(sfa.takeNewData(hcho_ppb));
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 12.3f, hcho_ppb);
+
+    const uint32_t half_range = uint32_t{1} << 31;
+    setMillis(ready_ms + half_range - Config::SFA40_POLL_MS);
+    sfa.poll();
+    TEST_ASSERT_TRUE(sfa.takeNewData(hcho_ppb));
+    setMillis(ready_ms + half_range);
+    sfa.poll();
+    TEST_ASSERT_TRUE_MESSAGE(sfa.takeNewData(hcho_ppb), "SFA40 stopped reading at the half-range boundary");
+    setMillis(0xfffff000U);
+    sfa.poll();
+    TEST_ASSERT_TRUE(sfa.takeNewData(hcho_ppb));
+    setMillis(0x1000U);
+    sfa.poll();
+    TEST_ASSERT_TRUE(sfa.takeNewData(hcho_ppb));
 }
 
 void test_real_sfa40_waits_startup_delay_across_millis_wraparound() {

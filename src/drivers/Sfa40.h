@@ -155,7 +155,7 @@ private:
     bool has_new_data_ = false;
     float last_hcho_ppb_ = 0.0f;
     uint32_t last_poll_ms_ = 0;
-    uint32_t next_measurement_read_ms_ = 0;
+    bool first_measurement_pending_ = false;
     uint32_t last_data_ms_ = 0;
     uint8_t fail_count_ = 0;
     Status status_ = Status::Absent;

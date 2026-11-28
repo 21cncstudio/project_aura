@@ -50,7 +50,7 @@ bool Sfa40::begin() {
     has_new_data_ = false;
     last_hcho_ppb_ = 0.0f;
     last_poll_ms_ = 0;
-    next_measurement_read_ms_ = 0;
+    first_measurement_pending_ = false;
     last_data_ms_ = 0;
     fail_count_ = 0;
     status_ = Status::Absent;
@@ -151,7 +151,7 @@ void Sfa40::start() {
     status_ = Status::Ok;
     last_error_cause_ = ErrorCause::None;
     last_poll_ms_ = start_command_ms;
-    next_measurement_read_ms_ = start_command_ms + Config::SFA40_FIRST_READ_DELAY_MS;
+    first_measurement_pending_ = true;
     start_ms_ = start_command_ms;
     first_ready_ms_ = 0;
     first_within_spec_ms_ = 0;
@@ -185,8 +185,7 @@ CooperativeStart::Result Sfa40::finishLateStart(bool success, uint32_t now_ms) {
     status_ = Status::Ok;
     last_error_cause_ = ErrorCause::None;
     last_poll_ms_ = late_start_command_ms_;
-    next_measurement_read_ms_ =
-        late_start_command_ms_ + Config::SFA40_FIRST_READ_DELAY_MS;
+    first_measurement_pending_ = true;
     start_ms_ = late_start_command_ms_;
     first_ready_ms_ = 0;
     first_within_spec_ms_ = 0;
@@ -304,7 +303,7 @@ bool Sfa40::stop() {
     measurement_state_unknown_ = false;
     warmup_active_ = false;
     selftest_active_ = false;
-    next_measurement_read_ms_ = 0;
+    first_measurement_pending_ = false;
     return true;
 }
 
@@ -416,7 +415,7 @@ bool Sfa40::startSelfTest() {
     measuring_ = false;
     selftest_active_ = true;
     measurement_state_unknown_ = true;
-    next_measurement_read_ms_ = 0;
+    first_measurement_pending_ = false;
     last_error_cause_ = ErrorCause::None;
     return true;
 }
@@ -465,12 +464,12 @@ void Sfa40::poll() {
         return;
     }
     const uint32_t now = millis();
-    if (static_cast<int32_t>(now - next_measurement_read_ms_) < 0) {
+    const uint32_t elapsed_ms = now - last_poll_ms_;
+    if (elapsed_ms < Config::SFA40_POLL_MS ||
+        (first_measurement_pending_ && elapsed_ms < Config::SFA40_FIRST_READ_DELAY_MS)) {
         return;
     }
-    if (now - last_poll_ms_ < Config::SFA40_POLL_MS) {
-        return;
-    }
+    first_measurement_pending_ = false;
     last_poll_ms_ = now;
 
     float hcho_ppb = 0.0f;

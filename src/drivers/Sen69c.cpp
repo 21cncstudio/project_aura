@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "Sen69c.h"
+#include "core/MonotonicClock.h"
 #include "Sen6xTransport.h"
 #include "config/AppConfig.h"
 #include "core/BootState.h"
@@ -27,7 +28,7 @@ uint16_t pressureWord(float pressure) {
 bool Sen69c::begin() {
     *this = Sen69c{};
     state_unknown_ = !boot_peripherals_cold_start;
-    unknown_since_ms_ = millis();
+    unknown_since_ms_ = MonotonicClock::millis64();
     reset_ms_ = millis();
     return true;
 }
@@ -88,8 +89,8 @@ bool Sen69c::applyTemperature() {
     return true;
 }
 bool Sen69c::conditioning() const {
-    return (state_unknown_ && millis() - unknown_since_ms_ < Co2ConditioningMs) ||
-           (measuring_ && millis() - start_ms_ < Co2ConditioningMs);
+    return (state_unknown_ && MonotonicClock::millis64() - unknown_since_ms_ < Co2ConditioningMs) ||
+           (measuring_ && MonotonicClock::millis64() - start_ms_ < Co2ConditioningMs);
 }
 void Sen69c::beginLateStart(bool asc) {
     asc_ = asc;
@@ -101,8 +102,8 @@ void Sen69c::beginLateStart(bool asc) {
     // Wait the full interval before STOP/reset/configuration; never block UI.
     due_ms_ = millis();
     if (state_unknown_) due_ms_ += Co2ConditioningMs;
-    else if (measuring_ && millis() - start_ms_ < Co2ConditioningMs)
-        due_ms_ = start_ms_ + Co2ConditioningMs;
+    else if (measuring_ && MonotonicClock::millis64() - start_ms_ < Co2ConditioningMs)
+        due_ms_ = static_cast<uint32_t>(start_ms_ + Co2ConditioningMs);
     start_phase_ = StartPhase::Guard;
 }
 CooperativeStart::Result Sen69c::finishStart(bool success) {
@@ -110,7 +111,7 @@ CooperativeStart::Result Sen69c::finishStart(bool success) {
     ok_ = success;
     if (!success) {
         state_unknown_ = true;
-        unknown_since_ms_ = millis();
+        unknown_since_ms_ = MonotonicClock::millis64();
         measuring_ = false;
         LOGW("SEN69C", "initialization failed");
     }
@@ -133,7 +134,7 @@ CooperativeStart::Result Sen69c::pollLateStart(uint32_t now) {
     case StartPhase::Reset:
         if (!command(Reset)) return finishStart(false);
         status_ = 0; temperature_applied_ = false; hcho_last_ms_ = 0;
-        errors_absent_once_ = 0; status_clear_due_ms_ = millis();
+        errors_absent_once_ = 0; status_clear_due_ms_ = MonotonicClock::millis64();
         last_data_ms_ = 0; gas_start_ms_ = 0; last_pressure_ms_ = 0;
         reset_ms_ = now; due_ms_ = millis() + 1200; start_phase_ = StartPhase::Temperature;
         break;
@@ -172,7 +173,9 @@ CooperativeStart::Result Sen69c::pollLateStart(uint32_t now) {
     case StartPhase::Start:
         state_unknown_ = true; // Even a failed write may have reached the sensor.
         if (!command(Start)) return finishStart(false);
-        start_ms_ = now; gas_start_ms_ = now; last_voc_ms_ = now;
+        start_ms_ = MonotonicClock::millis64();
+        gas_start_ms_ = start_ms_;
+        last_voc_ms_ = now;
         due_ms_ = millis() + 50; start_phase_ = StartPhase::Started;
         break;
     case StartPhase::Started:
@@ -196,7 +199,7 @@ bool Sen69c::stop() {
         // A failed transfer may still have stopped the device. Request bounded
         // reinitialization through the manager instead of polling a stopped unit.
         ok_ = false; measuring_ = false;
-        state_unknown_ = true; unknown_since_ms_ = millis(); return false;
+        state_unknown_ = true; unknown_since_ms_ = MonotonicClock::millis64(); return false;
     }
     delay(1400);
     measuring_ = false; state_unknown_ = false; co2_ready_ = false; hcho_new_ = false;
@@ -206,21 +209,21 @@ bool Sen69c::deviceReset() {
     if (isBusy() || !stop()) return false;
     ok_ = false;
     if (!Sen6xTransport::command(Reset)) {
-        state_unknown_ = true; unknown_since_ms_ = millis(); return false;
+        state_unknown_ = true; unknown_since_ms_ = MonotonicClock::millis64(); return false;
     }
     delay(1200);
     ok_ = false; status_ = 0; temperature_applied_ = false;
-    errors_absent_once_ = 0; status_clear_due_ms_ = millis();
+    errors_absent_once_ = 0; status_clear_due_ms_ = MonotonicClock::millis64();
     hcho_last_ms_ = 0; last_data_ms_ = 0; reset_ms_ = millis();
     return true;
 }
 bool Sen69c::startMeasurement() {
     state_unknown_ = true;
-    unknown_since_ms_ = millis();
+    unknown_since_ms_ = MonotonicClock::millis64();
     if (!Sen6xTransport::command(Start)) {
-        ok_ = false; measuring_ = false; unknown_since_ms_ = millis(); return false;
+        ok_ = false; measuring_ = false; unknown_since_ms_ = MonotonicClock::millis64(); return false;
     }
-    start_ms_ = millis(); co2_ready_ = false;
+    start_ms_ = MonotonicClock::millis64(); co2_ready_ = false;
     delay(50);
     measuring_ = true; state_unknown_ = false; poll_phase_ = PollPhase::Idle;
     return true;
@@ -243,7 +246,7 @@ bool Sen69c::setAscEnabled(bool enabled) {
 }
 bool Sen69c::calibrateFRC(uint16_t reference, bool has_pressure, float pressure, uint16_t &correction) {
     correction = 0xFFFF;
-    if (!ok_ || isBusy() || !measuring_ || millis()-start_ms_ < 180000 ||
+    if (!ok_ || isBusy() || !measuring_ || MonotonicClock::millis64() - start_ms_ < 180000 ||
         reference < 400 || reference > 5000 || (has_pressure && !std::isfinite(pressure))) return false;
     if (has_pressure) {
         const uint16_t hpa = pressureWord(pressure);
@@ -267,15 +270,15 @@ void Sen69c::updatePressure(float pressure) {
     }
 }
 bool Sen69c::isWarmupActive() const {
-    return ok_ && measuring_ && millis()-gas_start_ms_ < Config::SEN66_GAS_WARMUP_MS;
+    return ok_ && measuring_ && MonotonicClock::millis64() - gas_start_ms_ < Config::SEN66_GAS_WARMUP_MS;
 }
 bool Sen69c::isCo2WarmupActive() const {
     return ok_ && measuring_ && !(status_ & (Co2Error|FanError)) && failures_ == 0 &&
-           !co2_ready_ && millis()-start_ms_ < Co2ConditioningMs + 2000;
+           !co2_ready_ && MonotonicClock::millis64() - start_ms_ < Co2ConditioningMs + 2000;
 }
 bool Sen69c::isHchoWarmupActive() const {
     return ok_ && measuring_ && !hasHchoFault() && failures_ == 0 &&
-           !hcho_last_ms_ && millis()-gas_start_ms_ < HchoUnavailableMs + 2000;
+           !hcho_last_ms_ && MonotonicClock::millis64() - gas_start_ms_ < HchoUnavailableMs + 2000;
 }
 bool Sen69c::hasHchoFault() const { return !ok_ || failures_ >= 3 || (status_ & (HchoError|FanError)); }
 bool Sen69c::takeHcho(float &value) {
@@ -300,12 +303,12 @@ void Sen69c::decodeValues(const uint16_t *w, SensorData &d) {
     d.nox_valid = air_ok && !(status_ & GasError) && w[7] != 0x7FFF;
     d.nox_index = d.nox_valid ? int(lroundf(int16_t(w[7])/10.0f)) : 0;
     d.hcho_valid = air_ok && !(status_ & HchoError) && w[8] != 0xFFFF &&
-                   millis()-gas_start_ms_ >= HchoUnavailableMs;
+                   MonotonicClock::millis64() - gas_start_ms_ >= HchoUnavailableMs;
     d.hcho = d.hcho_valid ? w[8]/10.0f : 0;
     hcho_new_ = d.hcho_valid;
     if (hcho_new_) { hcho_ = d.hcho; hcho_last_ms_ = millis(); }
     d.co2_valid = air_ok && !(status_ & Co2Error) && int16_t(w[9]) >= 0 && w[9] != 0x7FFF &&
-                  millis()-start_ms_ >= Co2ConditioningMs;
+                  MonotonicClock::millis64() - start_ms_ >= Co2ConditioningMs;
     d.co2 = d.co2_valid ? int16_t(w[9]) : 0;
     acquired_co2_ = d.co2;
     co2_ready_ = d.co2_valid;
@@ -347,10 +350,10 @@ void Sen69c::poll(SensorData &d, bool &changed) {
     case PollPhase::Status:
         if (!receive(w, 2)) { failPoll(); return; }
         acceptStatus((uint32_t(w[0]) << 16) | w[1], true);
-        if ((((uint32_t(w[0]) << 16) | w[1]) & ErrorMask) && due(now, status_clear_due_ms_)) {
+        if ((((uint32_t(w[0]) << 16) | w[1]) & ErrorMask) && MonotonicClock::millis64() >= status_clear_due_ms_) {
             // Limit clear attempts even when the transfer fails or a hardware
             // fault persists. No sensor reset or measurement restart is needed.
-            status_clear_due_ms_ = millis() + StatusClearIntervalMs;
+            status_clear_due_ms_ = MonotonicClock::millis64() + StatusClearIntervalMs;
             if (!command(ClearStatus)) { failPoll(); return; }
             poll_phase_ = PollPhase::ClearedStatus; break;
         }
