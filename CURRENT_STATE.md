@@ -1,3 +1,5 @@
+- 2026-11-28. Both Aura AQ sizes completed dashboard OTA to revision 3 from r2. The 4.3-inch SFA40 produced 14 new samples after warmup without an SD card. The 7-inch SFA30 produced 25 new samples and preserved the complete 66,703-byte SD history. The host suite passed 1,237 cases. [Qualification](docs/releases/SEVEN_INCH_QUALIFICATION.md).
+
 - 2026-11-28. Revision 3 addresses [#167](https://github.com/21cncstudio/project_aura/issues/167) on both regular Aura AQ displays. Native regressions reproduced stale SFA startup checks at the signed half-range and SEN6x warmup/status checks at long uptime. R2 remained an installer draft. See [revision notes](docs/releases/v1.2.1-r3.md).
 
 - 2026-11-28. Stable 1.2.1-r2 packages are bound to the qualified firmware commit `e886a2af`. Both profiles passed physical dashboard OTA. [Build and device qualification](docs/releases/SEVEN_INCH_QUALIFICATION.md).

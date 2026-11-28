@@ -1,5 +1,9 @@
 # Aura AQ 7-inch firmware qualification
 
+## Stable 1.2.1 revision 3, 2026-11-28
+
+The 7-inch station completed physically confirmed dashboard OTA from revision 2 to `c5a142a-7-dual-i2c`. The updated image is 3,409,776 bytes with SHA-256 `16df260bacffaec48db57baf773bf68e419dc6ac2d10a9b60813d04dfe801c50`. The station remounted the SD card, preserved all 66,703 bytes of the daily CSV, and reported 25 new SFA30 samples during the post-boot check. Display and touch diagnostics were healthy. The wiring and first-migration requirements are the same as for 1.2.0. Revision 2 remained an unpublished draft.
+
 ## Stable 1.2.1 revision 2, 2026-11-28
 
 Both display sizes completed dashboard OTA from the first Stable 1.2.1 build to source `e886a2af90aae8317e390462ff97b09dda1ed590`. The 7-inch device booted `e886a2a-7-dual-i2c`, remounted its SD card, and retained the 66,703-byte daily CSV. Both devices reported their expected model and healthy display and touch diagnostics. This run used physical update confirmation. The original 1.2.0 wiring and first-migration instructions still apply.
