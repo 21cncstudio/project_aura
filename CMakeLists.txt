@@ -21,7 +21,10 @@ include("${CMAKE_BINARY_DIR}/generated/aura-build.cmake")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/platformio.ini"
     "${CMAKE_SOURCE_DIR}/scripts/idf_prepare.py"
-    "${CMAKE_SOURCE_DIR}/scripts/idf_build_env.py")
+    "${CMAKE_SOURCE_DIR}/scripts/idf_build_env.py"
+    "${CMAKE_SOURCE_DIR}/scripts/generate_wifi_picker.py"
+    "${CMAKE_SOURCE_DIR}/src/web/assets/wifi-picker.css"
+    "${CMAKE_SOURCE_DIR}/src/web/assets/wifi-picker.js")
 set(PROJECT_VER "${AURA_APP_VERSION}")
 include_directories("${CMAKE_SOURCE_DIR}/idf/include"
     "${CMAKE_SOURCE_DIR}/include" "${CMAKE_BINARY_DIR}/generated")
