@@ -38,7 +38,9 @@ public:
     const char *label() const;
     const char *serial() const { return serial_; }
 private:
-    enum class Phase : uint8_t { Idle, NameCommand, NameRead, SerialCommand, SerialRead, Driver };
+    enum class Phase : uint8_t {
+        Idle, TypeCommand, TypeRead, NameCommand, NameRead, SerialCommand, SerialRead, Driver
+    };
     Sen66 sen66_;
     Sen69c sen69c_;
     Model model_ = Model::None;
@@ -48,8 +50,9 @@ private:
     bool identity_valid_ = false;
     bool offsets_pending_ = false;
     float temp_offset_ = 0, humidity_offset_ = 0;
-    char product_[32]{};
     char serial_[32]{};
     StorageManager *storage_ = nullptr;
-    CooperativeStart::Result failed();
+    CooperativeStart::Result identityFailed(const char *message);
+    CooperativeStart::Result unsupported(const char *field, const char *value);
+    void startDriver();
 };

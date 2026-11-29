@@ -4,6 +4,7 @@
 #include "I2cMock.h"
 #include "core/BootState.h"
 #include "core/Logger.h"
+#include "drivers/Sen6x.h" // Load the native mocks before selecting the real drivers below.
 #include "esp_system.h"
 
 #define private public
@@ -11,8 +12,16 @@
 #include "../../src/drivers/Sen66.h"
 #undef private
 
+#define Sen6x RealSen6x
+#include "../../src/drivers/Sen6x.h"
 #include "../../src/core/I2CHelper.cpp"
 #include "../../src/drivers/Sen66.cpp"
+#include "../../src/drivers/Sen69c.cpp"
+#include "../../src/drivers/Sen6x.cpp"
+#define SensorManager RealSensorManager
+#include "../../src/modules/SensorManager.cpp"
+#undef SensorManager
+#undef Sen6x
 #undef Sen66
 
 namespace {
@@ -351,6 +360,52 @@ void test_real_sen66_cooperative_final_asc_failure_waits_and_reads_status() {
     TEST_ASSERT_TRUE(sen66.isOk());
 }
 
+void test_legacy_sen66_starts_and_persists_voc_without_serial() {
+    constexpr uint8_t address = Config::SEN66_ADDR;
+    I2cMock::setDevicePresent(address, true);
+    I2cMock::setCommandFailure(address, 0xD002, true);
+    I2cMock::setCommandFailure(address, 0xD033, true);
+    const uint16_t name[16] = {0x5345, 0x4E36, 0x3600}; // SEN66
+    uint8_t name_frame[48]{};
+    encodeWords(name, 16, name_frame);
+    I2cMock::setCommandRead(address, 0xD014, name_frame, sizeof(name_frame));
+    const uint16_t asc = 1;
+    uint8_t asc_frame[3]{};
+    encodeWords(&asc, 1, asc_frame);
+    I2cMock::setCommandRead(address, Config::SEN66_CMD_ASC, asc_frame, sizeof(asc_frame));
+
+    StorageManager::resetTestPersistence();
+    StorageManager storage;
+    uint8_t old_state[Config::SEN66_VOC_STATE_LEN] = {1, 2, 3, 4, 5, 6, 7, 8};
+    TEST_ASSERT_TRUE(storage.saveVocState(old_state, sizeof(old_state)));
+    RealSensorManager sensors;
+    PressureHistory history;
+    SensorData data{};
+    sensors.begin(storage, 0, 0);
+    setMillis(sensors.sen66NextRetryMsForTest());
+    for (unsigned i = 0; i < 150 && !sensors.isOk(); ++i) {
+        sensors.poll(data, storage, history, true);
+        advanceMillis(20);
+    }
+    TEST_ASSERT_TRUE(sensors.isOk());
+    TEST_ASSERT_EQUAL_STRING("SEN66", sensors.mainSensorLabel());
+    TEST_ASSERT_EQUAL_STRING("", sensors.mainSensorSerial());
+    TEST_ASSERT_EQUAL(1, I2cMock::sensorCommandCount(address, Config::SEN66_CMD_START));
+    TEST_ASSERT_EQUAL(1, I2cMock::sensorCommandCount(address, Config::SEN66_CMD_VOC_STATE));
+    TEST_ASSERT_EQUAL(0, I2cMock::sensorCommandCount(address, 0xD304));
+
+    const uint16_t new_words[] = {0x0910, 0x1112, 0x1314, 0x1516};
+    uint8_t voc_frame[12]{};
+    encodeWords(new_words, 4, voc_frame);
+    I2cMock::setCommandRead(address, Config::SEN66_CMD_VOC_STATE, voc_frame, sizeof(voc_frame));
+    advanceMillis(Config::SEN66_VOC_STATE_SAVE_MS);
+    sensors.poll(data, storage, history, true);
+    const uint8_t expected[] = {0x09, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16};
+    uint8_t saved[Config::SEN66_VOC_STATE_LEN]{};
+    TEST_ASSERT_TRUE(storage.loadVocState(saved, sizeof(saved)));
+    TEST_ASSERT_EQUAL_MEMORY(expected, saved, sizeof(saved));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_sen66_gas_warmup_expires_once_across_millis_wrap);
@@ -363,6 +418,7 @@ int main(int, char **) {
     RUN_TEST(test_real_sen66_failed_cooperative_start_forces_stop_on_next_retry);
     RUN_TEST(test_real_sen66_failed_synchronous_start_forces_stop_on_next_retry);
     RUN_TEST(test_real_sen66_cooperative_final_asc_failure_waits_and_reads_status);
+    RUN_TEST(test_legacy_sen66_starts_and_persists_voc_without_serial);
     return UNITY_END();
 }
 

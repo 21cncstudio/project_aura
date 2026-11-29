@@ -26,13 +26,24 @@ void response(uint16_t command, const uint16_t *words, size_t count, bool corrup
     I2cMock::setCommandRead(0x6B,command,bytes,count*3);
 }
 void word(uint16_t cmd, uint16_t value) { response(cmd,&value,1); }
-void identity(const char *model = "SEN69C", bool corrupt = false) {
+void stringResponse(uint16_t command, const char *value, bool corrupt = false) {
     uint16_t words[16]{};
-    char text[32]{}; strncpy(text,model,31);
+    char text[32]{}; strncpy(text,value,31);
     for (size_t i=0;i<16;++i) words[i]=(uint16_t(uint8_t(text[2*i]))<<8)|uint8_t(text[2*i+1]);
-    response(0xD014,words,16,corrupt);
-    memset(words,0,sizeof(words)); words[0]=0x4142; words[1]=0x4344;
-    response(0xD033,words,16);
+    response(command,words,16,corrupt);
+}
+void identity(const char *type = "0x00085900") {
+    stringResponse(0xD002,type);
+    stringResponse(0xD033,"ABCD");
+}
+CooperativeStart::Result runProbe(RealSen6x &sensor, bool asc = true) {
+    sensor.beginLateStart(asc);
+    for (unsigned i = 0; i < 1600; ++i) {
+        const auto result = sensor.pollLateStart(millis());
+        if (result != CooperativeStart::Result::InProgress) return result;
+        advanceMillis(20);
+    }
+    return CooperativeStart::Result::InProgress;
 }
 void start(Sen69c &sensor) {
     sensor.begin();
@@ -84,14 +95,17 @@ void test_model_probe_waits_and_selects_only_sen69c() {
     TEST_ASSERT_TRUE(sensor.isOk());
     TEST_ASSERT_EQUAL_STRING("ABCD",sensor.serial());
     TEST_ASSERT_EQUAL(0,Sen66::state().late_start_begin_count);
+    TEST_ASSERT_EQUAL(1,I2cMock::sensorCommandCount(0x6B,0xD002));
+    TEST_ASSERT_EQUAL(0,I2cMock::sensorCommandCount(0x6B,0xD014));
 }
 void test_model_probe_routes_sen66_to_existing_driver() {
-    identity("SEN66"); RealSen6x sensor; sensor.begin(); sensor.beginLateStart(false);
-    for(unsigned i=0;i<20 && sensor.isBusy();++i) { sensor.pollLateStart(millis()); advanceMillis(20); }
+    identity("00085300"); RealSen6x sensor; sensor.begin();
+    TEST_ASSERT_EQUAL(int(CooperativeStart::Result::Success), int(runProbe(sensor, false)));
     TEST_ASSERT_TRUE(sensor.isOk()); TEST_ASSERT_FALSE(sensor.isSen69c());
     TEST_ASSERT_EQUAL(1,Sen66::state().late_start_begin_count);
     TEST_ASSERT_FALSE(Sen66::state().asc_enabled);
     TEST_ASSERT_EQUAL(0,I2cMock::sensorCommandCount(0x6B,0xD304));
+    TEST_ASSERT_EQUAL(0,I2cMock::sensorCommandCount(0x6B,0xD014));
 }
 void test_sen69c_facade_reports_raw_co2_and_independent_number_acquisition() {
     identity(); word(0x6711, 1);
@@ -118,27 +132,93 @@ void test_sen69c_facade_reports_raw_co2_and_independent_number_acquisition() {
     TEST_ASSERT_EQUAL(numbers_ms, sensor.pm05LastDataMs());
 }
 
-void test_unknown_model_is_not_started() {
-    identity("SEN68"); RealSen6x sensor; sensor.begin(); sensor.beginLateStart(true);
-    sensor.pollLateStart(millis()); advanceMillis(20);
-    TEST_ASSERT_EQUAL(int(CooperativeStart::Result::Failed),int(sensor.pollLateStart(millis())));
+void test_unsupported_type_cannot_be_overridden_by_name() {
+    identity("00085400");
+    stringResponse(0xD014,"SEN66");
+    RealSen6x sensor; sensor.begin();
+    TEST_ASSERT_EQUAL(int(CooperativeStart::Result::Failed),int(runProbe(sensor)));
     TEST_ASSERT_EQUAL(int(RealSen6x::Model::Unsupported),int(sensor.model()));
     TEST_ASSERT_FALSE(sensor.isOk()); TEST_ASSERT_FALSE(sensor.isBusy());
+    TEST_ASSERT_EQUAL(0,I2cMock::sensorCommandCount(0x6B,0xD014));
+    TEST_ASSERT_EQUAL(0,I2cMock::sensorCommandCount(0x6B,0xD033));
+    TEST_ASSERT_EQUAL(0,Sen66::state().late_start_begin_count);
+    TEST_ASSERT_EQUAL(0,I2cMock::sensorCommandCount(0x6B,0x0021));
+}
+void test_unsupported_legacy_name_is_reported_without_starting() {
+    I2cMock::setCommandFailure(0x6B,0xD002,true);
+    stringResponse(0xD014,"SEN68");
+    RealSen6x sensor; sensor.begin();
+    TEST_ASSERT_EQUAL(int(CooperativeStart::Result::Failed),int(runProbe(sensor)));
+    TEST_ASSERT_EQUAL(int(RealSen6x::Model::Unsupported),int(sensor.model()));
+    TEST_ASSERT_EQUAL(0,Sen66::state().late_start_begin_count);
     TEST_ASSERT_EQUAL(0,I2cMock::sensorCommandCount(0x6B,0x0021));
 }
 void test_identity_bad_crc_never_configures_sensor() {
-    identity("SEN69C",true); RealSen6x sensor; sensor.begin(); sensor.beginLateStart(true);
-    sensor.pollLateStart(millis()); advanceMillis(20);
-    TEST_ASSERT_EQUAL(int(CooperativeStart::Result::Failed),int(sensor.pollLateStart(millis())));
-    TEST_ASSERT_FALSE(sensor.isSen69c());
+    stringResponse(0xD002,"00085900",true);
+    stringResponse(0xD014,"SEN69C",true);
+    RealSen6x sensor; sensor.begin();
+    TEST_ASSERT_EQUAL(int(CooperativeStart::Result::Failed),int(runProbe(sensor)));
+    TEST_ASSERT_EQUAL(int(RealSen6x::Model::None),int(sensor.model()));
+    TEST_ASSERT_EQUAL(1,I2cMock::sensorCommandCount(0x6B,0xD014));
+    TEST_ASSERT_EQUAL(0,I2cMock::sensorCommandCount(0x6B,0xD033));
     TEST_ASSERT_EQUAL(0,I2cMock::sensorCommandCount(0x6B,0xD304));
 }
 void test_unterminated_identity_is_rejected() {
     uint16_t words[16]; for(auto &w:words) w=0x4141;
+    response(0xD002,words,16);
     response(0xD014,words,16);
-    RealSen6x sensor; sensor.begin(); sensor.beginLateStart(true);
-    sensor.pollLateStart(millis()); advanceMillis(20);
-    TEST_ASSERT_EQUAL(int(CooperativeStart::Result::Failed),int(sensor.pollLateStart(millis())));
+    RealSen6x sensor; sensor.begin();
+    TEST_ASSERT_EQUAL(int(CooperativeStart::Result::Failed),int(runProbe(sensor)));
+    TEST_ASSERT_EQUAL(int(RealSen6x::Model::None),int(sensor.model()));
+}
+void test_type_read_failure_can_fall_back_to_legacy_sen69c() {
+    word(0xD002,0x0008); // The mock fails a 48-byte read on this short response.
+    stringResponse(0xD014,"SEN69C");
+    stringResponse(0xD033,"ABCD");
+    word(0x6711,1);
+    RealSen6x sensor; sensor.begin();
+    TEST_ASSERT_EQUAL(int(CooperativeStart::Result::Success),int(runProbe(sensor)));
+    TEST_ASSERT_TRUE(sensor.isSen69c());
+    TEST_ASSERT_EQUAL_STRING("ABCD",sensor.serial());
+}
+void test_malformed_type_can_fall_back_to_name() {
+    identity("not-a-type");
+    stringResponse(0xD014,"SEN66");
+    RealSen6x sensor; sensor.begin();
+    TEST_ASSERT_EQUAL(int(CooperativeStart::Result::Success),int(runProbe(sensor)));
+    TEST_ASSERT_EQUAL(int(RealSen6x::Model::Sen66),int(sensor.model()));
+}
+void test_bad_serial_allows_sen69c_measurements_without_voc_persistence() {
+    identity(); word(0x6711,1);
+    StorageManager storage;
+    Sen69c::VocRecord record;
+    strcpy(record.serial,"ABCD");
+    memset(record.state,0x5A,sizeof(record.state));
+    TEST_ASSERT_TRUE(storage.saveBlobAtomic(StorageManager::kSen69cVocStatePath,&record,sizeof(record)));
+
+    RealSen6x sensor; sensor.begin(); sensor.loadVocState(storage);
+    TEST_ASSERT_EQUAL(int(CooperativeStart::Result::Success),int(runProbe(sensor)));
+    const auto voc_commands = I2cMock::sensorCommandCount(0x6B,0x6181);
+    TEST_ASSERT_EQUAL(1,voc_commands); // Matching serial restored the persisted state.
+
+    stringResponse(0xD033,"ABCD",true);
+    TEST_ASSERT_EQUAL(int(CooperativeStart::Result::Success),int(runProbe(sensor)));
+    TEST_ASSERT_TRUE(sensor.isOk());
+    TEST_ASSERT_EQUAL_STRING("",sensor.serial());
+    frame(); advanceMillis(Config::SEN66_VOC_STATE_SAVE_MS + 1);
+    SensorData data{};
+    for (unsigned i = 0; i < 10; ++i) {
+        bool changed;
+        sensor.poll(data,changed);
+        advanceMillis(20);
+    }
+    TEST_ASSERT_TRUE(data.co2_valid);
+    TEST_ASSERT_EQUAL(987,sensor.acquiredCo2());
+    sensor.saveVocState(storage);
+    TEST_ASSERT_EQUAL(voc_commands,I2cMock::sensorCommandCount(0x6B,0x6181));
+    Sen69c::VocRecord saved{};
+    TEST_ASSERT_TRUE(storage.loadBlob(StorageManager::kSen69cVocStatePath,&saved,sizeof(saved)));
+    TEST_ASSERT_EQUAL_MEMORY(&record,&saved,sizeof(record));
 }
 void test_transport_rejects_oversize_without_transaction() {
     uint16_t words[17]{};
@@ -298,16 +378,17 @@ void test_failed_stop_allows_recovery_after_conditioning_guard() {
     TEST_ASSERT_TRUE(sensor.deviceReset());
 }
 void test_failed_reprobe_does_not_keep_previous_model_ready() {
-    identity("SEN66"); RealSen6x sensor; sensor.begin(); sensor.beginLateStart(true);
+    identity("00085300"); RealSen6x sensor; sensor.begin(); sensor.beginLateStart(true);
     for(unsigned i=0;i<20 && sensor.isBusy();++i) {sensor.pollLateStart(millis());advanceMillis(20);}
     TEST_ASSERT_TRUE(sensor.isOk());
-    identity("SEN66",true); sensor.beginLateStart(true);
-    sensor.pollLateStart(millis()); advanceMillis(20);
-    TEST_ASSERT_EQUAL(int(CooperativeStart::Result::Failed),int(sensor.pollLateStart(millis())));
+    stringResponse(0xD002,"00085300",true);
+    I2cMock::setCommandFailure(0x6B,0xD014,true);
+    TEST_ASSERT_EQUAL(int(CooperativeStart::Result::Failed),int(runProbe(sensor)));
     TEST_ASSERT_FALSE(sensor.isOk());
+    TEST_ASSERT_EQUAL_STRING("",sensor.serial());
 }
 void test_pressure_does_not_overwrite_pending_identity_response() {
-    identity("SEN69C"); word(0x6711,1);
+    identity(); word(0x6711,1);
     RealSen6x sensor; sensor.begin(); sensor.beginLateStart(true);
     for(unsigned i=0;i<300 && sensor.isBusy();++i) {sensor.pollLateStart(millis());advanceMillis(20);}
     TEST_ASSERT_TRUE(sensor.isOk());
@@ -337,7 +418,7 @@ void test_offsets_changed_during_start_apply_before_first_sample() {
     TEST_ASSERT_FALSE(sensor.offsets_pending_);
 }
 void test_sen66_offsets_changed_during_start_are_replayed() {
-    identity("SEN66");
+    identity("00085300");
     RealSen6x sensor; sensor.begin(); sensor.beginLateStart(true);
     for (unsigned i=0; i<20 && sensor.phase_ != RealSen6x::Phase::Driver; ++i) {
         sensor.pollLateStart(millis()); advanceMillis(20);
@@ -458,9 +539,13 @@ int main(int,char**) {
     RUN_TEST(test_model_probe_waits_and_selects_only_sen69c);
     RUN_TEST(test_model_probe_routes_sen66_to_existing_driver);
     RUN_TEST(test_sen69c_facade_reports_raw_co2_and_independent_number_acquisition);
-    RUN_TEST(test_unknown_model_is_not_started);
+    RUN_TEST(test_unsupported_type_cannot_be_overridden_by_name);
+    RUN_TEST(test_unsupported_legacy_name_is_reported_without_starting);
     RUN_TEST(test_identity_bad_crc_never_configures_sensor);
     RUN_TEST(test_unterminated_identity_is_rejected);
+    RUN_TEST(test_type_read_failure_can_fall_back_to_legacy_sen69c);
+    RUN_TEST(test_malformed_type_can_fall_back_to_name);
+    RUN_TEST(test_bad_serial_allows_sen69c_measurements_without_voc_persistence);
     RUN_TEST(test_transport_rejects_oversize_without_transaction);
     RUN_TEST(test_warm_mcu_restart_waits_before_stop_and_reset);
     RUN_TEST(test_start_reads_asc_even_after_cold_boot);

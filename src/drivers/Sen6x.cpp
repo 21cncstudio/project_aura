@@ -4,10 +4,16 @@
 #include "core/Logger.h"
 #include <cstring>
 
+namespace {
+constexpr uint16_t ProductType = 0xD002;
+constexpr uint16_t ProductName = 0xD014;
+constexpr uint16_t SerialNumber = 0xD033;
+}
+
 bool Sen6x::begin() {
     model_ = Model::None; phase_ = Phase::Idle; storage_ = nullptr; identity_valid_ = false;
     offsets_pending_ = false;
-    memset(product_, 0, sizeof(product_)); memset(serial_, 0, sizeof(serial_));
+    memset(serial_, 0, sizeof(serial_));
     sen66_.begin(); return sen69c_.begin();
 }
 const char *Sen6x::label() const {
@@ -29,46 +35,102 @@ void Sen6x::loadVocState(StorageManager &storage) {
     sen66_.loadVocState(storage); // Preserve the installed SEN66 storage format.
 }
 void Sen6x::beginLateStart(bool asc) {
-    asc_ = asc; identity_valid_ = false; phase_ = Phase::NameCommand; due_ms_ = millis();
+    asc_ = asc;
+    identity_valid_ = false;
+    memset(serial_, 0, sizeof(serial_));
+    phase_ = Phase::TypeCommand;
+    due_ms_ = millis();
 }
-CooperativeStart::Result Sen6x::failed() {
+CooperativeStart::Result Sen6x::identityFailed(const char *message) {
     phase_ = Phase::Idle;
-    LOGW("SEN6x", "identity read failed or unsupported model");
+    LOGW("SEN6x", "%s", message);
     return CooperativeStart::Result::Failed;
+}
+CooperativeStart::Result Sen6x::unsupported(const char *field, const char *value) {
+    model_ = Model::Unsupported;
+    phase_ = Phase::Idle;
+    LOGW("SEN6x", "unsupported product %s: %s", field, value);
+    return CooperativeStart::Result::Failed;
+}
+void Sen6x::startDriver() {
+    identity_valid_ = true;
+    if (isSen69c()) {
+        // An empty serial clears any previous VOC identity and disables persistence.
+        sen69c_.setIdentity(serial_);
+        if (storage_ && serial_[0]) sen69c_.loadVocState(*storage_);
+        sen69c_.beginLateStart(asc_);
+        sen69c_.setOffsets(temp_offset_, humidity_offset_);
+    } else {
+        sen66_.beginLateStart(asc_);
+        sen66_.setOffsets(temp_offset_, humidity_offset_);
+    }
+    offsets_pending_ = false;
+    phase_ = Phase::Driver;
 }
 CooperativeStart::Result Sen6x::pollLateStart(uint32_t now) {
     using namespace Sen6xTransport;
     if (phase_ == Phase::Idle) return CooperativeStart::Result::Idle;
     if (!due(now, due_ms_)) return CooperativeStart::Result::InProgress;
     switch (phase_) {
-    case Phase::NameCommand:
-        if (!command(0xD014)) return failed();
-        phase_ = Phase::NameRead; due_ms_ = millis() + CommandMs; break;
-    case Phase::NameRead:
-        if (!receiveString(product_)) return failed();
-        if (!strcmp(product_, "SEN66")) model_ = Model::Sen66;
-        else if (!strcmp(product_, "SEN69C")) model_ = Model::Sen69c;
-        else { model_ = Model::Unsupported; LOGW("SEN6x", "unsupported product: %s", product_); return failed(); }
-        phase_ = Phase::SerialCommand; break;
-    case Phase::SerialCommand:
-        memset(serial_, 0, sizeof(serial_));
-        if (!command(0xD033)) return failed();
-        phase_ = Phase::SerialRead; due_ms_ = millis() + CommandMs; break;
-    case Phase::SerialRead:
-        if (!receiveString(serial_)) return failed();
-        identity_valid_ = true;
-        LOGI("SEN6x", "detected %s, serial %s", product_, serial_);
-        if (isSen69c()) {
-            sen69c_.setIdentity(serial_);
-            if (storage_) sen69c_.loadVocState(*storage_);
-            sen69c_.beginLateStart(asc_);
-            sen69c_.setOffsets(temp_offset_, humidity_offset_);
-        } else {
-            sen66_.beginLateStart(asc_);
-            sen66_.setOffsets(temp_offset_, humidity_offset_);
+    case Phase::TypeCommand:
+        if (!command(ProductType)) {
+            LOGD("SEN6x", "Get Product Type write failed, trying Get Product Name");
+            phase_ = Phase::NameCommand;
+            break;
         }
-        offsets_pending_ = false;
-        phase_ = Phase::Driver; break;
+        phase_ = Phase::TypeRead;
+        due_ms_ = millis() + CommandMs;
+        break;
+    case Phase::TypeRead: {
+        char product[32];
+        if (!receiveString(product)) {
+            LOGD("SEN6x", "Get Product Type response failed, trying Get Product Name");
+            phase_ = Phase::NameCommand;
+            break;
+        }
+        // The datasheet shows 0x-prefixed IDs; Sensirion's library lists the bare digits.
+        const char *type = strncmp(product, "0x", 2) == 0 ? product + 2 : product;
+        if (strlen(type) != 8 || strspn(type, "0123456789abcdefABCDEF") != 8) {
+            LOGD("SEN6x", "invalid Get Product Type response, trying Get Product Name");
+            phase_ = Phase::NameCommand;
+            break;
+        }
+        if (!strcmp(type, "00085300")) model_ = Model::Sen66;
+        else if (!strcmp(type, "00085900")) model_ = Model::Sen69c;
+        else return unsupported("type", product);
+        LOGI("SEN6x", "detected %s via product type %s", label(), product);
+        phase_ = Phase::SerialCommand;
+        break;
+    }
+    case Phase::NameCommand:
+        if (!command(ProductName)) return identityFailed("Get Product Name write failed");
+        phase_ = Phase::NameRead;
+        due_ms_ = millis() + CommandMs;
+        break;
+    case Phase::NameRead: {
+        char product[32];
+        if (!receiveString(product)) return identityFailed("Get Product Name response failed");
+        if (!strcmp(product, "SEN66")) model_ = Model::Sen66;
+        else if (!strcmp(product, "SEN69C")) model_ = Model::Sen69c;
+        else return unsupported("name", product);
+        LOGI("SEN6x", "detected %s via product name", label());
+        phase_ = Phase::SerialCommand;
+        break;
+    }
+    case Phase::SerialCommand:
+        if (!command(SerialNumber)) {
+            LOGW("SEN6x", "%s Get Serial Number write failed", label());
+            startDriver();
+            break;
+        }
+        phase_ = Phase::SerialRead;
+        due_ms_ = millis() + CommandMs;
+        break;
+    case Phase::SerialRead:
+        if (receiveString(serial_)) LOGI("SEN6x", "%s serial %s", label(), serial_);
+        else LOGW("SEN6x", "%s Get Serial Number response failed", label());
+        startDriver();
+        break;
     case Phase::Driver: {
         const auto result = isSen69c() ? sen69c_.pollLateStart(now) : sen66_.pollLateStart(now);
         if (result != CooperativeStart::Result::InProgress) phase_ = Phase::Idle;
@@ -78,7 +140,7 @@ CooperativeStart::Result Sen6x::pollLateStart(uint32_t now) {
             setOffsets(temp_offset_, humidity_offset_);
         return result;
     }
-    default: return failed();
+    case Phase::Idle: break;
     }
     return CooperativeStart::Result::InProgress;
 }
