@@ -5,12 +5,16 @@ candidate; an actual SEN69C has not been connected or qualified.
 
 ## Selection and ownership
 
-`Sen6x` identifies the module at `0x6B` with the product-name command `0xD014`
-and reads its serial number with `0xD033`. Each complete 48-byte response is
-CRC checked, bounded and required to contain terminated printable ASCII.
-Only exact `SEN66` and `SEN69C` names are accepted. An unknown product is
-reported as unsupported. No model is guessed from an address ACK or from
-failed measurement commands.
+`Sen6x` reads the product type at address `0x6B` using command `0xD002`.
+It accepts `00085300` for SEN66 and `00085900` for SEN69C, including their
+`0x`-prefixed forms. A valid code for another product ends the probe. For
+example, `00085400` identifies SEN68. When the command fails or the response
+has an invalid CRC or format, the driver queries the legacy product name with
+`0xD014` and accepts the exact strings `SEN66` or `SEN69C`. Each identification
+response is bounded to 48 wire bytes and checked for CRC and terminated
+printable ASCII. A serial-number read failure on `0xD033` allows measurements
+to start. SEN69C then skips serial-bound VOC state persistence.
+[Sensirion SEN6x datasheet, tables 43 and 44](https://sensirion.com/media/documents/FAFC548D/6AC50BC5/PS_DS_SEN6x.pdf).
 
 `Sen66` retains its existing implementation. The independent `Sen69c` driver
 uses Aura's native I2C transport, with shared framing in `Sen6xTransport`.

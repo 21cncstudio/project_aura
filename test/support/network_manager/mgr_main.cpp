@@ -400,6 +400,7 @@ static void a13() { S("A13 wake while worker has not reached its lease");
 static void a14() { S("A14 OTA start stops the scan, no restart after it");
     boot(true, ""); until(scan_live, 500); g.ota = true; run_for(100);
     expect(!scan_live() && g.scan_starts == 1, "OTA stopped the scan");
+    expect(nm->scanFailed(), "cancelled scan exposes failure to the portal");
     g.ota = false; run_for(120); expect(g.scan_starts == 1, "no automatic scan after OTA");
     finish(); }
 static void a15() { S("A15 wake cancel with OTA busy: restart waits for OTA end");
@@ -426,13 +427,22 @@ static void a18() { S("A18 worker task allocation failure");
     boot(true, ""); until(scan_live, 500); g.release = true; until([] { return !nm->scanInProgress(); }, 500);
     g.task_fail = true; command([] { nm->startScan(); }); run_for(50);
     expect(!nm->scanInProgress(), "not stuck in progress"); g.task_fail = false;
+    expect(nm->scanFailed(), "scan start failure is visible");
+    command([] { nm->startScan(); });
+    expect(!nm->scanFailed(), "starting a new scan clears the previous failure");
     finish(); }
 static void a19() { S("A19 driver scan error");
     boot(true, ""); until(scan_live, 500); g.release = true; until([] { return !nm->scanInProgress(); }, 500);
     expect(nm->scanOptions().length() > 0, "first scan published rows");
+    expect(!nm->scanFailed(), "successful scan clears failure");
+    g.ota = true;
+    command([] { nm->startScan(); });
+    expect(nm->scanFailed(), "OTA refusal is visible");
+    g.ota = false;
     command([] { nm->startScan(); }); until(scan_live, 300); g.start_err = ESP_FAIL; g.release = true;
     until([] { return !nm->scanInProgress(); }, 500); run_for(30);
     expect(nm->scanOptions().isEmpty() && g.scan_starts == 2, "failed rescan clears the list, no retry loop"); g.start_err = 0;
+    expect(nm->scanFailed(), "driver scan error sets the failure flag");
     finish(); }
 static void a20() { S("A20 low heap on the deferred STA start");
     boot(true, ""); until(scan_live, 500); g.low_heap = true;

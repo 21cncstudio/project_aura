@@ -4,6 +4,13 @@ here = pathlib.Path(__file__).resolve().parents[1] / "test/support/network_manag
 fw = pathlib.Path(sys.argv[1]).resolve()
 out = pathlib.Path(sys.argv[2]).resolve()
 out.mkdir(parents=True, exist_ok=True)
+# This stand drives the real manager. Check its separate UI snapshot binding as well.
+import re
+snapshot_source = (fw / 'src/core/ConnectivityRuntime.cpp').read_text(encoding='utf-8')
+snapshot_source = re.sub(r'/\*.*?\*/|//[^\n]*', '', snapshot_source, flags=re.S)
+if not re.search(r'\bsnapshot_\.wifi_scan_failed\s*=\s*networkManager\.scanFailed\(\)\s*;', snapshot_source):
+    sys.exit('FAIL: ConnectivityRuntime must publish the manager scan-failure flag')
+print('PASS: scan-failure snapshot binding')
 bin_dir = pathlib.Path('C:/msys64/mingw64/bin')
 env = dict(os.environ); env['PATH'] = str(bin_dir) + os.pathsep + env['PATH']
 ard = out / 'ard'; ard.mkdir(exist_ok=True)
