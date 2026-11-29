@@ -129,7 +129,7 @@ function legacySelection() {
                 toggle(name, on) { if (on) this.add(name); else this.remove(name); }
             },
             addEventListener(name, fn) { this.events[name] = fn; },
-            getAttribute(name) { return name === 'data-ssid' ? id : '0'; },
+            textContent: id, getAttribute() { return 'Secure'; },
             focus() {}, scrollIntoView() {}
         });
         return elements.get(id);
@@ -139,7 +139,7 @@ function legacySelection() {
     let ready;
     vm.runInNewContext(pageScript, {
         fetch: undefined, Promise: undefined, AbortController: undefined,
-        document: {
+        window: {location: {hash: ''}}, document: {
             getElementById: element, querySelectorAll: () => list,
             addEventListener(name, fn) { assert.equal(name, 'DOMContentLoaded'); ready = fn; }
         },

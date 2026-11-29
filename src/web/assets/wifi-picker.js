@@ -1,0 +1,125 @@
+(function () {
+    'use strict';
+    var list = document.getElementById('list');
+    var scan = document.getElementById('scan');
+    var manual = document.getElementById('manual');
+    var ssid = document.getElementById('ssid');
+    var password = document.getElementById('pass');
+    var selected = null;
+    var submitted = false;
+    var timer;
+
+    function updateSelection() {
+        var rows = list.querySelectorAll('button');
+        for (var i = 0; i < rows.length; i++) {
+            rows[i].setAttribute('aria-pressed', String(!!selected && rows[i].value === selected.name));
+        }
+        password.disabled = !!selected && selected.kind === 'Open';
+        document.getElementById('key').hidden = password.disabled;
+    }
+
+    function choose(network) {
+        if (network.kind === 'Enterprise') {
+            window.location.href = '/wifi?networks=1#enterprise=' + encodeURIComponent(network.name);
+            return;
+        }
+        if (ssid.value !== network.name || network.kind === 'Open') password.value = '';
+        selected = network;
+        ssid.value = network.name;
+        manual.open = false;
+        updateSelection();
+    }
+
+    function span(className, text) {
+        var el = document.createElement('span');
+        el.className = className;
+        el.textContent = text;
+        return el;
+    }
+
+    function makeRow(network, rssi) {
+        var row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'network';
+        row.value = network.name;
+        row.appendChild(span('dot', ''));
+        row.appendChild(span('name', network.name));
+        row.appendChild(span('meta', network.kind === 'Secure' ? 'Secured' : network.kind));
+        var strength = rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -77 ? 2 : 1;
+        var signal = span('signal', '');
+        signal.setAttribute('aria-label', 'Signal ' + strength + ' of 4');
+        for (var i = 1; i <= 4; i++) {
+            var bar = document.createElement('i');
+            if (i > strength) bar.className = 'off';
+            signal.appendChild(bar);
+        }
+        row.appendChild(signal);
+        row.addEventListener('click', function () { choose(network); });
+        return row;
+    }
+
+    function showNetworks(doc) {
+        var rows = doc ? doc.querySelectorAll('button.network-item') : [];
+        var fragment = document.createDocumentFragment();
+        var stillListed = false;
+        for (var i = 0; i < rows.length; i++) {
+            var network = {name: rows[i].textContent, kind: rows[i].getAttribute('data-kind')};
+            var rssi = Number(rows[i].getAttribute('data-rssi'));
+            if (!network.name || ['Open', 'Secure', 'Enterprise'].indexOf(network.kind) < 0 || !isFinite(rssi)) continue;
+            fragment.appendChild(makeRow(network, rssi));
+            if (selected && selected.name === network.name && selected.kind === network.kind) stillListed = true;
+        }
+        list.textContent = fragment.firstChild ? '' : 'No networks found. Try Rescan or enter a name below.';
+        list.appendChild(fragment);
+        if (selected && !stillListed) { selected = null; manual.open = true; }
+        updateSelection();
+    }
+
+    function load(rescan, attempt) {
+        if (submitted) return;
+        scan.textContent = 'Scanning…';
+        scan.setAttribute('aria-disabled', 'true');
+        var xhr = new XMLHttpRequest();
+        var finished = false;
+        function finish() {
+            if (finished || submitted) return;
+            finished = true;
+            var wait = false;
+            if (xhr.status === 200) {
+                try {
+                    var doc = new DOMParser().parseFromString(xhr.responseText, 'text/html');
+                    if (!doc.querySelector('[data-aura-choices]')) throw new Error('Incomplete list');
+                    showNetworks(doc);
+                } catch (err) { wait = true; }
+            } else { wait = true; }
+            if (wait && attempt < 5) {
+                timer = setTimeout(function () { load(false, attempt + 1); }, xhr.status === 202 ? 2000 : 3000);
+                return;
+            }
+            if (wait && !list.querySelector('button')) list.textContent = 'List unavailable. Try Rescan or enter a name below.';
+            scan.textContent = 'Rescan';
+            scan.removeAttribute('aria-disabled');
+        }
+        xhr.onload = xhr.onerror = xhr.ontimeout = finish;
+        try {
+            xhr.open('GET', '/wifi?choices=1' + (rescan ? '&scan=1' : ''), true);
+            xhr.timeout = 6000;
+            xhr.send();
+        } catch (err) { finish(); }
+    }
+
+    manual.addEventListener('toggle', function () {
+        if (manual.open && selected) { selected = null; updateSelection(); }
+    });
+    ssid.addEventListener('input', function () { selected = null; updateSelection(); });
+    ssid.addEventListener('invalid', function () { manual.open = true; });
+    scan.addEventListener('click', function (event) {
+        event.preventDefault();
+        if (!scan.hasAttribute('aria-disabled')) load(true, 0);
+    });
+    document.querySelector('form').addEventListener('submit', function () {
+        submitted = true;
+        clearTimeout(timer);
+    });
+    load(false, 0);
+})();

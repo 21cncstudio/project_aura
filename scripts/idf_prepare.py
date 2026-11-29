@@ -19,7 +19,7 @@ def main():
     version = match.group(1)
     env.Append(CPPDEFINES=[("APP_VERSION", f'"{version}"')])
     for script in ("postprocess_eez_ui.py", "check_sensor_i2c_routing.py", "set_build_id.py",
-                   "generate_dashboard_gzip.py", "generate_dac_gzip.py", "generate_theme_gzip.py"):
+                   "generate_dashboard_gzip.py", "generate_dac_gzip.py", "generate_theme_gzip.py", "generate_wifi_picker.py"):
         env.run(script)
     definitions = [f"{name}={value}" for name, value in env["CPPDEFINES"]]
     text = f'set(AURA_APP_VERSION "{version}")\nset(AURA_DEFINITIONS\n'

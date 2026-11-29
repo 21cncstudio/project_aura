@@ -425,7 +425,7 @@ static void print_logs(const std::vector<std::string> &l) {
 static void route_row(const char *m, const char *p) {
     Reply r = one_shot(m, p);
     const std::string b = body_of(r);
-    const char *kind = b.find("WiFi Configuration") != std::string::npos ? "WIFI-PAGE"
+    const char *kind = (b.find("WiFi Configuration") != std::string::npos || b.find("Nearby networks") != std::string::npos) ? "WIFI-PAGE"
         : (b.size() > 2 && static_cast<uint8_t>(b[0]) == 0x1f) ? "DASHBOARD-GZIP"
         : b.find("scan_in_progress") != std::string::npos ? "SCAN-JSON" : "other";
     printf("  %-5s %-28s -> %3d %-14s body=%-6u ce=%-5s loc=%s %s\n", m, p, r.status, kind,
@@ -446,7 +446,7 @@ static void s1_routes() {
     for (auto &r : rows) route_row(r[0], r[1]);
     set_mode(true);
     Reply query = one_shot("GET", "/?x=1");
-    expect(query.status == 200 && body_of(query).find("WiFi Configuration") != std::string::npos,
+    expect(query.status == 200 && body_of(query).find("Nearby networks") != std::string::npos,
            "AP root query routes to WiFi setup");
     for (const char *path : {"/", "/wifi", "/?captive=1"}) {
         const Reply home = one_shot("GET", path);
@@ -454,16 +454,28 @@ static void s1_routes() {
         expect(home.status == 200 && home.complete && home.headers.size() + 4 + body.size() <= 1460 &&
                body.find("method=\"post\" action=\"/save\"") != std::string::npos &&
                body.find("name=\"ssid\"") != std::string::npos && body.find("name=\"pass\"") != std::string::npos &&
-               body.find("href=\"/wifi?networks=1\"") != std::string::npos &&
+               body.find("src=\"/wifi?picker=1\"") != std::string::npos &&
                body.find("</form>") != std::string::npos && body.find("</html>") != std::string::npos,
-               "normal AP entry serves a complete small form with a link to network selection");
+               "normal AP entry serves a complete small form with an inline network picker");
     }
+    const Reply picker = one_shot("GET", "/wifi?picker=1");
+    expect(picker.status == 200 && picker.complete && header_value(picker.headers, "Content-Encoding") == "gzip",
+           "progressive picker is a complete gzip asset");
+    set_scan_in_progress(true);
+    const int scans_before = g_scan_commands.load();
+    expect(one_shot("GET", "/wifi?choices=1&scan=1").status == 202 && g_scan_commands.load() == scans_before,
+           "polling an active scan does not queue another one");
+    set_scan_in_progress(false);
+    const Reply empty = one_shot("GET", "/wifi?choices=1");
+    expect(empty.status == 200 && body_of(empty).find("data-aura-choices") != std::string::npos,
+           "a completed empty list is distinguishable from an incomplete response");
     const Reply networks = one_shot("GET", "/wifi?networks=1");
     expect(networks.status == 200 && networks.complete &&
            body_of(networks).find("setAuthMode('enterprise')") != std::string::npos,
            "network selection still offers Enterprise settings");
     set_mode(false);
-    expect(one_shot("GET", "/wifi").status == 404 && one_shot("GET", "/wifi?networks=1").status == 404,
+    expect(one_shot("GET", "/wifi?picker=1").status == 404 && one_shot("GET", "/wifi?choices=1&scan=1").status == 404 &&
+           one_shot("GET", "/wifi").status == 404 && one_shot("GET", "/wifi?networks=1").status == 404,
            "both setup views are restricted to AP mode");
     set_mode(true);
     Reply icon = one_shot("GET", "/favicon.ico?x=1");
@@ -690,11 +702,17 @@ static void s8_ssid() {
     WebWifiScanUtils::addOrReplaceBestNetwork(rows, n, 2, String("HomeNet"), -50, false, false);
     const String html = WebWifiScanUtils::renderNetworkItemsHtml(rows, n);
     const std::string h = html.c_str();
-    const size_t p = h.find("data-ssid=\"");
-    printf("  first data-ssid attribute: %s\n", h.substr(p, 28).c_str());
-    expect(h.find(std::string("data-ssid=\"") + utf8.c_str() + "\"") != std::string::npos,
-           "UTF-8 SSID preserved in the submitted attribute");
-    expect(h.find("data-ssid=\"HomeNet\"") != std::string::npos, "CONTROL: ASCII SSID preserved");
+    expect(h.find(std::string(">") + utf8.c_str() + "</button>") != std::string::npos,
+           "UTF-8 SSID preserved as literal network button text");
+    expect(h.find(">HomeNet</button>") != std::string::npos, "CONTROL: ASCII SSID preserved");
+    set_mode(true);
+    {
+        std::lock_guard<std::mutex> guard(g_snapshot_lock);
+        g_snapshot.wifi_scan_options = html;
+    }
+    const Reply choices = one_shot("GET", "/wifi?choices=1");
+    expect(choices.status == 200 && choices.complete && body_of(choices) == h + "<br data-aura-choices>",
+           "quick results contain only the escaped scan rows and completion marker");
 }
 
 static void s10_power_save() {
@@ -1479,6 +1497,13 @@ static void s32_http_reacquires_between_wakes() {
 
 static int serve_mode(uint32_t seconds) {
     set_mode(true, "127.0.0.1:18080");
+    const WebWifiScanUtils::WifiScanRow examples[] = {
+        {"Home & Studio", -46, 100, false}, {"Guest", -67, 66, true}, {"Office", -73, 54, false, true}
+    };
+    {
+        std::lock_guard<std::mutex> guard(g_snapshot_lock);
+        g_snapshot.wifi_scan_options = WebWifiScanUtils::renderNetworkItemsHtml(examples, 3);
+    }
     g_lab_server_sndbuf = 5760;  // CONFIG_LWIP_TCP_SND_BUF_DEFAULT
     g_echo_requests = true;
     printf("serving AP-mode pages on http://127.0.0.1:%u/ for %u s\n", kPort, seconds);

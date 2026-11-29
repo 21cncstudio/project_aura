@@ -62,55 +62,50 @@ static const char kWifiListEmpty[] PROGMEM = R"HTML(
 )HTML";
 
 static const char kWifiQuickSetupPage[] PROGMEM = R"HTML(<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Aura Wi-Fi</title><link rel="icon" href="data:,">
-<style>
-:root{color-scheme:dark;font:16px system-ui,sans-serif;background:#071014;color:#f3f6f6}
-body{max-width:28rem;margin:1.5rem auto;padding:0 1rem}label,input{display:block}
-input,button{font:inherit;padding:.5rem}input{box-sizing:border-box;width:100%;margin:.25rem 0 1rem}a{color:#83e2cf}
-</style></head><body>
-<h1>WiFi Configuration</h1>
-<p><a href="/wifi?networks=1">Choose a nearby network or set up Enterprise Wi-Fi</a></p>
-<form method="post" action="/save">
-<label for="ssid">Network name (SSID)</label>
-<input id="ssid" name="ssid" required autocomplete="off" autocapitalize="none" spellcheck="false">
-<label for="pass">Password (blank for open Wi-Fi)</label>
-<input id="pass" name="pass" type="password" maxlength="63" autocomplete="current-password">
-<input name="auth_mode" type="hidden" value="personal">
-<button type="submit">Connect</button>
-</form></body></html>)HTML";
+<style>:root{color-scheme:dark;font:16px system-ui;background:#0b1418;color:#edf3f5}body{max-width:27rem;margin:2rem auto;padding:0 1rem}input,button{font:inherit}input{box-sizing:border-box;width:100%;padding:.65rem}a{color:#84dfd1}[hidden]{display:none!important}</style>
+<main><h1>Wi-Fi setup</h1><form method="post" action="/save">
+<header><h2>Nearby networks</h2><a id="scan" href="/wifi?scan=1">Rescan</a></header>
+<div id="list" role="group" aria-label="Nearby networks">Looking for networks…</div>
+<details id="manual"><summary>Enter network name manually</summary><label for="ssid">Network name (SSID)</label><input id="ssid" name="ssid" required autocomplete="off" autocapitalize="none" spellcheck="false"></details>
+<div id="key"><label for="pass">Password</label><input type="password" id="pass" name="pass" maxlength="63" autocomplete="current-password"></div>
+<button id="connect">Connect</button></form>
+<a href="/wifi?networks=1#enterprise">Enterprise Wi-Fi</a></main>
+<script defer src="/wifi?picker=1"></script></html>)HTML";
 
 static const char kWifiPageTemplate[] PROGMEM = R"HTML(
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Aura Wi-Fi</title>
-    <link rel="icon" href="data:,">
-    <style>
-        :root { color-scheme: dark; font: 16px system-ui,sans-serif; background: #071014; color: #f3f6f6; }
-        body { max-width: 32rem; margin: auto; padding: 1rem; }
-        input, select, textarea, button { font: inherit; box-sizing: border-box; padding: .45rem; }
-        input, textarea { width: 100%; }
-        .hidden { display: none; }
-        .network-list { max-height: 12rem; overflow: auto; }
-        .network-item, .field, .label-row { padding: .35rem 0; }
-        .network-item { cursor: pointer; }
-        .selected, .active, a { color: #57c4c2; }
-        .warning, .network-meta { font-size: .85rem; }
-    </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aura Wi-Fi</title>
+<link rel="icon" href="data:,">
+<style>
+:root{color-scheme:dark;font:16px system-ui,sans-serif;background:#071014;color:#f3f6f6}
+body{max-width:32rem;margin:auto;padding:1rem}
+input,select,textarea,button{font:inherit;box-sizing:border-box;padding:.45rem}
+input,textarea{width:100%}
+.hidden{display:none}
+.network-list{max-height:12rem;overflow:auto}
+.network-item,.field,.label-row{padding:.35rem 0}
+.network-item{display:block;width:100%;text-align:left;cursor:pointer}
+button.network-item::after{content:attr(data-kind) " | " attr(data-rssi) " dBm · " attr(data-quality);float:right}
+.selected,.active,a{color:#57c4c2}
+.warning,.network-meta{font-size:.85rem}
+</style>
 </head>
 <body>
-    <h1>WiFi Configuration</h1>
-    <form method="post" action="/save" id="wifi-form">
-        <label for="selected-ssid">Network name (SSID)</label>
-        <input name="ssid" id="selected-ssid" required autocomplete="off">
-        <div id="personal-pass-section">
-            <label for="pass">Password (blank for open Wi-Fi)</label>
-            <input type="password" name="pass" id="pass" autocomplete="current-password" maxlength="63">
-        </div>
-        <button type="submit" id="submit-btn">Connect</button>
+<h1>WiFi Configuration</h1>
+<form method="post" action="/save" id="wifi-form">
+<label for="selected-ssid">Network name (SSID)</label>
+<input name="ssid" id="selected-ssid" required autocomplete="off">
+<div id="personal-pass-section">
+<label for="pass">Password (blank for open Wi-Fi)</label>
+<input type="password" name="pass" id="pass" autocomplete="current-password" maxlength="63">
+</div>
+<button type="submit" id="submit-btn">Connect</button>
         <input type="hidden" name="auth_mode" id="auth-mode" value="personal">
         <label id="show-password-label"><input type="checkbox" style="width:auto" onchange="document.getElementById('pass').type=this.checked?'text':'password'"> Show password</label>
         <div class="auth-section">
@@ -231,7 +226,7 @@ static const char kWifiPageTemplate[] PROGMEM = R"HTML(
             for (var i = 0; i < items.length; i++) items[i].classList.remove('selected');
             element.classList.add('selected');
 
-            setAuthMode(element.getAttribute('data-enterprise') === '1' ? 'enterprise' : 'personal');
+            setAuthMode(element.getAttribute('data-kind') === 'Enterprise' ? 'enterprise' : 'personal');
 
             setTimeout(function() {
                 var focusEl = document.getElementById(document.getElementById('auth-mode').value === 'enterprise' ? 'identity' : 'pass');
@@ -296,6 +291,14 @@ static const char kWifiPageTemplate[] PROGMEM = R"HTML(
 
         document.addEventListener('DOMContentLoaded', function() {
             setupNetworkItems();
+            var hash = window.location.hash || '';
+            if (hash === '#enterprise' || hash.indexOf('#enterprise=') === 0) {
+                setAuthMode('enterprise');
+                if (hash.indexOf('=') >= 0) {
+                    try { document.getElementById('selected-ssid').value = decodeURIComponent(hash.slice(12)); }
+                    catch (err) { /* Manual entry is still available. */ }
+                }
+            }
             var form = document.getElementById('wifi-form');
             function markEditing() { editingWifi = true; }
             form.addEventListener('input', markEditing);
@@ -309,10 +312,10 @@ static const char kWifiPageTemplate[] PROGMEM = R"HTML(
         });
 
         function setupNetworkItems() {
-            var items = document.querySelectorAll('.network-item');
+            var items = document.querySelectorAll('button.network-item');
             for (var i = 0; i < items.length; i++) {
                 items[i].addEventListener('click', function() {
-                    selectNetwork(this.getAttribute('data-ssid'), this);
+                    selectNetwork(this.textContent, this);
                 });
             }
         }

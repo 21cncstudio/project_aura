@@ -1,0 +1,33 @@
+*{box-sizing:border-box}
+body{margin:clamp(20px,6vh,56px) auto}
+h1{margin:0 0 1.4rem;font-size:2rem;letter-spacing:-.035em;font-weight:650}
+h2{font-size:1rem;margin:0;font-weight:600}
+header{display:flex;align-items:center;justify-content:space-between;margin-bottom:.4rem}
+button,summary,a{cursor:pointer}
+button:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #85e1d2;outline-offset:2px}
+#scan{background:none;border:0;padding:.5rem .1rem .5rem .65rem;color:#85e1d2;font-size:.88rem;text-decoration:underline}
+#scan[aria-disabled="true"]{color:#b4bfc0}
+#list{border:1px solid #33454a;border-radius:.65rem;overflow:hidden;color:#b2c3c6}
+#list:empty{border:0}
+.network{width:100%;display:flex;align-items:center;gap:.8rem;min-height:50px;padding:.62rem .86rem;color:#edf3f5;text-align:left;background:#142025;border:0}
+.network+.network{border-top:1px solid #2e4044}
+.network:hover{background:#1a2c31}
+.network[aria-pressed=true]{background:#1a3233}
+.dot{width:16px;height:16px;border:1px solid #809699;border-radius:50%;flex-shrink:0}
+.network[aria-pressed=true] .dot{background:#84dfd1;border:4px solid #1a3233;outline:1px solid #84dfd1}
+.name{flex:1;overflow-wrap:anywhere}
+.meta{color:#bac9cb;font-size:.8rem}
+.signal{display:inline-flex;align-items:flex-end;gap:2px;width:20px;height:14px}
+.signal i{background:#91afa9;width:3px;border-radius:1px}
+.signal i:nth-child(1){height:4px}
+.signal i:nth-child(2){height:7px}
+.signal i:nth-child(3){height:10px}
+.signal i:nth-child(4){height:13px}
+.signal i.off{background:#3b5054}
+details{margin:.8rem 0 1.4rem}
+summary,main>a{font-size:.89rem;color:#84dfd1}
+details[open] summary{margin-bottom:.7rem}
+label{display:block;font-size:.91rem;margin-bottom:.35rem}
+input{height:44px;background:#142025;border:1px solid #475e63;border-radius:.45rem;color:inherit}
+#connect{border:0;border-radius:.46rem;background:#90e1d5;color:#0a2523;font-weight:650;padding:.6rem 1.3rem;min-height:43px;margin:1rem 0 .8rem}
+main>a{display:inline-block}

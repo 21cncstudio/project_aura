@@ -17,6 +17,8 @@
 
 namespace {
 
+#include "web/generated/WebWifiPickerGzip.inc"
+
 constexpr size_t kWifiScanMaxItems = 15;
 
 }  // namespace
@@ -54,7 +56,7 @@ void handleWifiRoot(WebHandlerContext &context,
     if (!context.server || !context.connectivity_runtime) {
         return;
     }
-    const ConnectivityRuntimeSnapshot connectivity = context.connectivity_runtime->snapshot();
+    ConnectivityRuntimeSnapshot connectivity = context.connectivity_runtime->snapshot();
     if (!connectivity.wifi_ap_mode) {
         WebResponseUtils::sendNoStoreHeaders(*context.server);
         context.server->send(404, "text/plain", "Not found");
@@ -62,6 +64,29 @@ void handleWifiRoot(WebHandlerContext &context,
     }
     WebRequest &server = *context.server;
 
+    if (server.hasArg("picker")) {
+        WebResponseUtils::sendProgmemAsset(server, "application/javascript; charset=utf-8",
+            kWifiPickerGzip, kWifiPickerGzipSize, true,
+            WebResponseUtils::AssetCacheMode::NoStore, stream_context);
+        return;
+    }
+    if (server.hasArg("choices")) {
+        WebResponseUtils::sendNoStoreHeaders(server);
+        if (connectivity.wifi_scan_in_progress) {
+            server.send(202, "text/plain", "Scanning");
+        } else if (server.hasArg("scan")) {
+            const bool started = context.wifi_start_scan && context.wifi_start_scan();
+            server.send(started ? 202 : 503, "text/plain", started ? "Scanning" : "Scan unavailable");
+        } else {
+            String &items = connectivity.wifi_scan_options;
+            if (!items.concat("<br data-aura-choices>")) {
+                server.send(503, "text/plain", "List unavailable");
+            } else {
+                server.send(200, "text/html; charset=utf-8", items);
+            }
+        }
+        return;
+    }
     if (server.hasArg("scan_status")) {
         const String json = WebWifiPage::renderScanStatusJson(connectivity.wifi_scan_in_progress);
         WebResponseUtils::sendNoStoreHeaders(server);

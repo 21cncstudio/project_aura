@@ -95,28 +95,19 @@ String renderNetworkItemsHtml(const WifiScanRow *rows, size_t row_count) {
         return html;
     }
 
-    html.reserve(row_count * 170);
+    html.reserve(row_count * 115);
     for (size_t i = 0; i < row_count; ++i) {
-        // Browsers support UTF-8. Never replace the credential bytes with the
-        // ASCII-only label used on the device display.
-        const String ssid_html = WebTextUtils::htmlEscape(rows[i].ssid);
-        const char *security = rows[i].enterprise ? "Enterprise" : (rows[i].open ? "Open" : "Secure");
-        const String rssi_text = int_to_string(rows[i].rssi) + " dBm";
-
-        html += "<div class=\"network-item\" data-ssid=\"";
-        html += ssid_html;
-        html += "\" data-enterprise=\"";
-        html += rows[i].enterprise ? "1" : "0";
-        html += "\"><div class=\"network-icon\" aria-hidden=\"true\"></div>";
-        html += "<div class=\"network-info\"><span class=\"network-name\">";
-        html += ssid_html;
-        html += "</span><span class=\"network-meta\">";
-        html += security;
-        html += " | ";
-        html += rssi_text;
-        html += "</span></div><div class=\"network-signal\">";
-        html += int_to_string(rows[i].quality);
-        html += "%</div></div>";
+        const WifiScanRow &row = rows[i];
+        const char *kind = row.enterprise ? "Enterprise" : (row.open ? "Open" : "Secure");
+        html += "<button type=\"button\" class=\"network-item\" data-kind=\"";
+        html += kind;
+        html += "\" data-rssi=\"";
+        html += int_to_string(row.rssi);
+        html += "\" data-quality=\"";
+        html += int_to_string(row.quality);
+        html += "%\">";
+        html += WebTextUtils::htmlEscape(row.ssid);
+        html += "</button>";
     }
     return html;
 }

@@ -46,7 +46,7 @@ void test_web_wifi_scan_utils_render_network_items_html_escapes_ssid() {
 
     const String html = WebWifiScanUtils::renderNetworkItemsHtml(rows, 1);
     TEST_ASSERT_NOT_EQUAL(String::npos, html.find("network-item"));
-    TEST_ASSERT_NOT_EQUAL(String::npos, html.find("Secure | -51 dBm"));
+    TEST_ASSERT_NOT_EQUAL(String::npos, html.find("data-rssi=\"-51\""));
     TEST_ASSERT_NOT_EQUAL(String::npos, html.find("98%"));
     TEST_ASSERT_NOT_EQUAL(String::npos, html.find("Cafe&lt;&amp;&gt;&quot;&#39;"));
 }
@@ -57,16 +57,16 @@ void test_web_wifi_scan_utils_render_network_items_html_marks_enterprise() {
     };
 
     const String html = WebWifiScanUtils::renderNetworkItemsHtml(rows, 1);
-    TEST_ASSERT_NOT_EQUAL(String::npos, html.find("Enterprise | -48 dBm"));
-    TEST_ASSERT_NOT_EQUAL(String::npos, html.find("data-enterprise=\"1\""));
+    TEST_ASSERT_NOT_EQUAL(String::npos, html.find("data-rssi=\"-48\""));
+    TEST_ASSERT_NOT_EQUAL(String::npos, html.find("data-kind=\"Enterprise\""));
 }
 
 
 void test_utf8_ssid_keeps_original_bytes_and_html_escaping() {
     WebWifiScanUtils::WifiScanRow rows[1] = {{"\xD0\x94\xD0\xBE\xD0\xBC<&>\"'-WiFi", -45, 100, false}};
     const String html = WebWifiScanUtils::renderNetworkItemsHtml(rows, 1);
-    TEST_ASSERT_NOT_EQUAL(String::npos, html.find("data-ssid=\"\xD0\x94\xD0\xBE\xD0\xBC&lt;&amp;&gt;&quot;&#39;-WiFi\""));
-    TEST_ASSERT_EQUAL(String::npos, html.find("data-ssid=\"??????"));
+    TEST_ASSERT_NOT_EQUAL(String::npos, html.find(">\xD0\x94\xD0\xBE\xD0\xBC&lt;&amp;&gt;&quot;&#39;-WiFi</button>"));
+    TEST_ASSERT_EQUAL(String::npos, html.find(">??????"));
 }
 
 int main(int, char **) {

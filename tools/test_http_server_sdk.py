@@ -22,6 +22,7 @@ def main():
     parser.add_argument('--case', action='append', dest='cases', choices=['s'+str(i) for i in range(1,41)])
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
+    subprocess.run([sys.executable, str(root / 'scripts/generate_wifi_picker.py')], check=True)
     lab = root / 'test/support/http_server'
     sdk = args.idf_path.resolve() / 'components'
     hs = sdk / 'esp_http_server'
