@@ -69,6 +69,42 @@ async function checkStoppedSave(browser) {
     } finally { await page.close(); }
 }
 
+async function checkScanCancellation(browser) {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(9000);
+    try {
+        await page.goto(base + '/wifi');
+        await page.getByRole('button', {name:/Home & Studio/}).click();
+        await page.getByLabel('Password', {exact:true}).fill('test-only-password');
+        const scan = page.locator('#scan');
+        const scanPath = '**/wifi?choices=1&scan=1';
+        await page.route(scanPath, () => {});
+        await page.evaluate(() => {
+            // Keep the document alive so navigation cannot cancel the XHR for the app.
+            document.querySelector('form').addEventListener('submit', e => e.preventDefault(), {once:true});
+            const open = XMLHttpRequest.prototype.open;
+            XMLHttpRequest.prototype.open = function (...args) {
+                XMLHttpRequest.prototype.open = open;
+                window.firstPendingScan = this;
+                return open.apply(this, args);
+            };
+        });
+        const first = page.waitForRequest(scanPath);
+        await scan.click();
+        await first;
+        await page.getByRole('button', {name:'Connect', exact:true}).click();
+        assert.equal(await page.evaluate(() => window.firstPendingScan.readyState), 0, 'submit must abort the pending scan');
+
+        const second = page.waitForRequest(scanPath);
+        await scan.click();
+        await second;
+        // Deliver a late completion from the cancelled request while the new scan is pending.
+        await page.evaluate(() => window.firstPendingScan.dispatchEvent(new Event('error')));
+        assert.equal(await scan.getAttribute('aria-disabled'), 'true', 'a stale callback must leave the new scan active');
+        assert.equal(await page.getByRole('status').textContent(), '');
+    } finally { await page.close(); }
+}
+
 async function run() {
     const browser = await chromium.launch({executablePath: process.env.CHROME_PATH || undefined});
     try {
@@ -154,6 +190,7 @@ async function run() {
         await checkFallback(browser, false);
         await checkFallback(browser, true);
         await checkStoppedSave(browser);
+        await checkScanCancellation(browser);
         console.log('PASS: selection, open and Enterprise, rescan, literal SSID, Save and confirm without JS or picker, Stop and retry. HTML bytes: '+bytes);
     } finally { await browser.close(); }
 }
