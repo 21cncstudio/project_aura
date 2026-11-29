@@ -466,9 +466,33 @@ static void s1_routes() {
     expect(one_shot("GET", "/wifi?choices=1&scan=1").status == 202 && g_scan_commands.load() == scans_before,
            "polling an active scan does not queue another one");
     set_scan_in_progress(false);
+    {
+        std::lock_guard<std::mutex> guard(g_snapshot_lock);
+        g_snapshot.wifi_scan_failed = true;
+    }
+    expect(one_shot("GET", "/wifi?choices=1").status == 503,
+           "failed driver scan does not serve cached rows as fresh results");
+    {
+        std::lock_guard<std::mutex> guard(g_snapshot_lock);
+        g_snapshot.wifi_scan_failed = false;
+    }
     const Reply empty = one_shot("GET", "/wifi?choices=1");
     expect(empty.status == 200 && body_of(empty).find("data-aura-choices") != std::string::npos,
            "a completed empty list is distinguishable from an incomplete response");
+    {
+        std::lock_guard<std::mutex> guard(g_snapshot_lock);
+        g_snapshot.wifi_scan_failed = true;
+    }
+    const Reply restart = one_shot("GET", "/wifi?choices=1&scan=1");
+    const uint32_t queued_at = millis();
+    while (!g_connectivity.snapshot().wifi_scan_in_progress && millis() - queued_at < 500) Sleep(1);
+    expect(restart.status == 202 && g_connectivity.snapshot().wifi_scan_in_progress,
+           "a failed scan can be started again");
+    {
+        std::lock_guard<std::mutex> guard(g_snapshot_lock);
+        g_snapshot.wifi_scan_failed = false;
+        g_snapshot.wifi_scan_in_progress = false;
+    }
     const Reply networks = one_shot("GET", "/wifi?networks=1");
     expect(networks.status == 200 && networks.complete &&
            body_of(networks).find("setAuthMode('enterprise')") != std::string::npos,

@@ -77,6 +77,8 @@ void handleWifiRoot(WebHandlerContext &context,
         } else if (server.hasArg("scan")) {
             const bool started = context.wifi_start_scan && context.wifi_start_scan();
             server.send(started ? 202 : 503, "text/plain", started ? "Scanning" : "Scan unavailable");
+        } else if (connectivity.wifi_scan_failed) {
+            server.send(503, "text/plain", "Scan unavailable");
         } else {
             String &items = connectivity.wifi_scan_options;
             if (!items.concat("<br data-aura-choices>")) {

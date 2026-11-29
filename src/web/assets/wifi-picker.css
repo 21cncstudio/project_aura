@@ -7,6 +7,8 @@ button,summary,a{cursor:pointer}
 button:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #85e1d2;outline-offset:2px}
 #scan{background:none;border:0;padding:.5rem .1rem .5rem .65rem;color:#85e1d2;font-size:.88rem;text-decoration:underline}
 #scan[aria-disabled="true"]{color:#b4bfc0}
+.scan-status{margin:.25rem 0 .6rem;color:#f2c58f;font-size:.9rem}
+.scan-status:empty{margin:0}
 #list{border:1px solid #33454a;border-radius:.65rem;overflow:hidden;color:#b2c3c6}
 #list:empty{border:0}
 .network{width:100%;display:flex;align-items:center;gap:.8rem;min-height:50px;padding:.62rem .86rem;color:#edf3f5;text-align:left;background:#142025;border:0}

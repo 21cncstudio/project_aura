@@ -5,6 +5,10 @@
     var manual = document.getElementById('manual');
     var ssid = document.getElementById('ssid');
     var password = document.getElementById('pass');
+    var status = document.createElement('p');
+    status.setAttribute('role', 'status');
+    status.className = 'scan-status';
+    list.parentNode.insertBefore(status, list);
     var selected = null;
     var submitted = false;
     var timer;
@@ -77,6 +81,7 @@
 
     function load(rescan, attempt) {
         if (submitted) return;
+        if (!attempt) status.textContent = '';
         scan.textContent = 'Scanning…';
         scan.setAttribute('aria-disabled', 'true');
         var xhr = new XMLHttpRequest();
@@ -84,19 +89,25 @@
         function finish() {
             if (finished || submitted) return;
             finished = true;
-            var wait = false;
-            if (xhr.status === 200) {
+            var error = 'Scan results unavailable. Try Rescan again.';
+            var retry = false;
+            if (rescan) {
+                retry = xhr.status === 202;
+                error = 'Could not start a scan. Try Rescan again.';
+            } else if (xhr.status === 200) {
                 try {
                     var doc = new DOMParser().parseFromString(xhr.responseText, 'text/html');
                     if (!doc.querySelector('[data-aura-choices]')) throw new Error('Incomplete list');
                     showNetworks(doc);
-                } catch (err) { wait = true; }
-            } else { wait = true; }
-            if (wait && attempt < 5) {
+                    error = '';
+                } catch (err) { retry = true; }
+            } else { retry = xhr.status !== 503; }
+            if (retry && attempt < 5) {
                 timer = setTimeout(function () { load(false, attempt + 1); }, xhr.status === 202 ? 2000 : 3000);
                 return;
             }
-            if (wait && !list.querySelector('button')) list.textContent = 'List unavailable. Try Rescan or enter a name below.';
+            status.textContent = error;
+            if (error && !list.querySelector('button')) list.textContent = '';
             scan.textContent = 'Rescan';
             scan.removeAttribute('aria-disabled');
         }

@@ -719,12 +719,16 @@ void AuraNetworkManager::buildScanOptions(int count) {
 }
 
 void AuraNetworkManager::startScan() {
-    if (WebHandlersIsOtaBusy()) return;
+    if (WebHandlersIsOtaBusy()) {
+        wifi_scan_failed_ = true;
+        return;
+    }
     if (wifi_scan_session_.active()) {
         if (wifi_scan_session_.cancelling()) wifi_scan_restart_pending_ = true;
         return;
     }
     const int ret = wifi_scan_session_.start();
+    wifi_scan_failed_ = ret < 0 && ret != WIFI_SCAN_RUNNING;
     wifi_scan_in_progress_ = wifi_scan_session_.active();
     wifi_scan_started_ms_ = wifi_scan_in_progress_ ? millis() : 0;
     if (ret >= 0) {
@@ -855,7 +859,10 @@ void AuraNetworkManager::poll() {
             buildScanOptions(count);
             wifi_scan_session_.releaseResults();
         } else if (result == WifiScanSession::Result::Failed) {
+            wifi_scan_failed_ = true;
             wifi_scan_options_.clear();
+        } else if (result == WifiScanSession::Result::Cancelled) {
+            wifi_scan_failed_ = true;
         }
         wifi_scan_in_progress_ = wifi_scan_session_.active();
         if (!wifi_scan_in_progress_) {
