@@ -18,30 +18,52 @@ void WebDeferredActionsState::reset() {
     unlock();
 }
 
-void WebDeferredActionsState::beginWifiSave(uint64_t receipt) {
+bool WebDeferredActionsState::beginWifiSave(uint64_t attempt, uint32_t now_ms, bool &can_reuse) {
     lock();
-    state_.wifi_start_sta = false;
-    state_.wifi_grace_started = false;
-    state_.wifi_receipt = receipt;
-    state_.wifi_receipt_armed = false;
-    state_.wifi_receipt_confirmed = false;
+    // Once the network owner has taken the transition it can already be closing the AP.
+    const bool switching = state_.wifi_receipt_confirmed && !state_.wifi_start_sta;
+    const bool accepted = attempt && !state_.wifi_save_attempt && !switching;
+    can_reuse = accepted && state_.wifi_receipt && !deadlineReached(now_ms, state_.wifi_receipt_due_ms);
+    if (accepted) state_.wifi_save_attempt = attempt;
     unlock();
+    return accepted;
 }
 
-void WebDeferredActionsState::cancelWifiSave() { beginWifiSave(0); }
-
-void WebDeferredActionsState::armWifiSave(uint64_t receipt, uint32_t now_ms) {
+uint64_t WebDeferredActionsState::finishWifiSave(uint64_t attempt, bool applied,
+                                                bool settings_written, uint32_t now_ms) {
     lock();
-    if (receipt && state_.wifi_receipt == receipt && !state_.wifi_receipt_confirmed) {
-        state_.wifi_receipt_armed = true;
-        state_.wifi_receipt_due_ms = now_ms + 600000;
+    uint64_t receipt = 0;
+    if (attempt && state_.wifi_save_attempt == attempt) {
+        state_.wifi_save_attempt = 0;
+        // A failed persistence attempt leaves the earlier confirmed transition intact.
+        // If storage changed but the runtime update failed, retire the old receipt.
+        if (settings_written || (applied && (!state_.wifi_receipt ||
+                deadlineReached(now_ms, state_.wifi_receipt_due_ms)))) {
+            state_.wifi_receipt = applied ? attempt : 0;
+            state_.wifi_receipt_confirmed = false;
+            state_.wifi_start_sta = false;
+            state_.wifi_grace_started = false;
+            state_.wifi_receipt_due_ms = now_ms + 600000;
+        }
+        if (applied) receipt = state_.wifi_receipt;
     }
+    unlock();
+    return receipt;
+}
+
+void WebDeferredActionsState::cancelWifiSave() {
+    lock();
+    state_.wifi_receipt = 0;
+    state_.wifi_save_attempt = 0;
+    state_.wifi_receipt_confirmed = false;
+    state_.wifi_start_sta = false;
+    state_.wifi_grace_started = false;
     unlock();
 }
 
 bool WebDeferredActionsState::confirmWifiSave(uint64_t receipt, uint32_t now_ms, uint32_t delay_ms) {
     lock();
-    const bool valid = receipt && receipt == state_.wifi_receipt && state_.wifi_receipt_armed &&
+    const bool valid = receipt && receipt == state_.wifi_receipt &&
         !deadlineReached(now_ms, state_.wifi_receipt_due_ms);
     if (valid && !state_.wifi_receipt_confirmed) {
         state_.wifi_receipt_confirmed = true;
@@ -73,7 +95,7 @@ void WebDeferredActionsState::scheduleMqttSync(uint32_t now_ms, uint32_t delay_m
 WebDeferredActionsDue WebDeferredActionsState::pollDue(uint32_t now_ms, bool (*prepare_wifi)()) {
     lock();
     WebDeferredActionsDue due{};
-    if (state_.wifi_start_sta) {
+    if (state_.wifi_start_sta && !state_.wifi_save_attempt) {
         // Re-check on every poll: a later Rescan invalidates elapsed grace.
         // The callback requests cancellation and reports actual worker state.
         if (!prepare_wifi || !prepare_wifi()) {

@@ -86,6 +86,7 @@ public:
         uint16_t status_code = 503;
         String error_message;
         bool restart_requested = false;
+        bool wifi_settings_written = false;
         bool pending = false;
         Snapshot snapshot;
     };
@@ -117,6 +118,7 @@ public:
 
     struct WifiSaveUpdate {
         Config::WifiSettings settings{};
+        bool can_reuse = false;
     };
 
     struct MqttSaveUpdate {

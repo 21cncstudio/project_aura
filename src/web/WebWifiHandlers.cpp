@@ -56,21 +56,16 @@ void handleSave(WebHandlerContext &context,
         return;
     }
 
-    WebWifiPage::SavePageData page_data{};
-    page_data.hostname = connectivity.hostname;
-    page_data.receipt = receipt;
-    page_data.wait_seconds = 15;
-    String html;
-    if (!WebWifiPage::renderSaveHtml(WebTemplates::kWifiSavePage, page_data, html)) {
-        Logger::log(Logger::Warn, "Web", "WiFi save page preparation failed");
-        WebResponseUtils::sendNoStoreText(server, 503, "Unable to prepare WiFi setup. Please retry.");
+    bool can_reuse = false;
+    if (!deferred_actions.beginWifiSave(receipt, millis(), can_reuse)) {
+        WebResponseUtils::sendNoStoreText(server, 409, "WiFi is switching. Check the Aura screen.");
         return;
     }
-
-    deferred_actions.beginWifiSave(receipt);
-    const WebUiBridge::ApplyResult apply_result =
-        context.web_ui_bridge->applyWifiSave(
-            WebUiBridgeAdapters::toUiWifiSaveUpdate(parse_result.update));
+    auto update = WebUiBridgeAdapters::toUiWifiSaveUpdate(parse_result.update);
+    update.can_reuse = can_reuse;
+    const auto apply_result = context.web_ui_bridge->applyWifiSave(update);
+    const uint64_t saved_receipt = deferred_actions.finishWifiSave(
+        receipt, apply_result.success, apply_result.wifi_settings_written, millis());
     if (!apply_result.success) {
         WebResponseUtils::sendNoStoreText(
             server,
@@ -81,10 +76,19 @@ void handleSave(WebHandlerContext &context,
         return;
     }
 
-    if (WebResponseUtils::sendHtmlStream(server, html, stream_context)) {
-        deferred_actions.armWifiSave(receipt, millis());
+    if (!saved_receipt) {
+        WebResponseUtils::sendNoStoreText(server, 409, "WiFi setup closed. Check the Aura screen.");
+        return;
     }
-    // No timer fallback: a lost page must leave AP setup reachable.
+    WebWifiPage::SavePageData page_data{};
+    page_data.hostname = connectivity.hostname;
+    page_data.receipt = saved_receipt;
+    String html;
+    if (!WebWifiPage::renderSaveHtml(WebTemplates::kWifiSavePage, page_data, html)) {
+        WebResponseUtils::sendNoStoreText(server, 503, "Settings saved. Tap RECONNECT on Aura.");
+        return;
+    }
+    WebResponseUtils::sendHtmlStream(server, html, stream_context);
 }
 
 void handleConfirm(WebHandlerContext &context, bool ota_busy, uint32_t delay_ms,

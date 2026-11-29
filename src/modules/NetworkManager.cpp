@@ -670,6 +670,7 @@ void AuraNetworkManager::applyRuntimeWiFiSettings(const Config::WifiSettings &se
 
 void AuraNetworkManager::applySavedWiFiSettings(const Config::WifiSettings &settings) {
     applyRuntimeWiFiSettings(settings);
+    wifi_portal_settings_saved_ = state() == WIFI_STATE_AP_CONFIG;
     wifi_enabled_dirty_ = false;
     wifi_retry_count_ = 0;
     wifi_retry_at_ms_ = 0;
@@ -1198,6 +1199,7 @@ void AuraNetworkManager::startAp() {
     }
     stopMdns();
     WiFi.persistent(false);
+    wifi_portal_settings_saved_ = false;
     WiFi.mode(WIFI_AP_STA);
     const char *ap_ssid = ap_ssid_.isEmpty() ? Config::WIFI_AP_SSID : ap_ssid_.c_str();
     if (!WiFi.softAP(ap_ssid)) {

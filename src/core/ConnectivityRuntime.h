@@ -21,6 +21,7 @@ struct ConnectivityRuntimeSnapshot {
     bool wifi_enabled = false;
     bool wifi_connected = false;
     bool wifi_ap_mode = false;
+    bool wifi_portal_settings_saved = false;
     bool wifi_scan_in_progress = false;
     int wifi_state = 0;
     int wifi_sta_status = 0;

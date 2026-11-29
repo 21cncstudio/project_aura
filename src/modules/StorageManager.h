@@ -32,7 +32,7 @@ public:
     void loadWiFiSettings(String &ssid, String &pass, bool &enabled);
     void loadWiFiSettings(Config::WifiSettings &settings);
     bool saveWiFiSettings(const String &ssid, const String &pass, bool enabled);
-    bool saveWiFiSettings(const Config::WifiSettings &settings);
+    bool saveWiFiSettings(const Config::WifiSettings &settings, bool *unchanged = nullptr);
     void saveWiFiEnabled(bool enabled);
     void clearWiFiCredentials();
 

@@ -439,11 +439,26 @@ bool StorageManager::saveWiFiSettings(const String &ssid, const String &pass, bo
     return saveWiFiSettings(settings);
 }
 
-bool StorageManager::saveWiFiSettings(const Config::WifiSettings &settings) {
+bool StorageManager::saveWiFiSettings(const Config::WifiSettings &settings, bool *unchanged) {
     const Config::StoredConfig previous = config_;
     const TextSnapshot previous_ca = captureText(*this, kWifiEapCaCertPath);
     const TextSnapshot previous_client_cert = captureText(*this, kWifiEapClientCertPath);
     const TextSnapshot previous_client_key = captureText(*this, kWifiEapClientKeyPath);
+
+    // Only a retry of a live, persisted setup transaction requests this comparison.
+    if (unchanged) {
+        *unchanged = previous.wifi_ssid == settings.ssid && previous.wifi_pass == settings.pass &&
+            previous.wifi_enabled == settings.enabled && previous.wifi_auth_mode == settings.auth_mode &&
+            previous.wifi_eap_method == settings.eap_method && previous.wifi_ttls_phase2 == settings.ttls_phase2 &&
+            previous.wifi_identity == settings.identity && previous.wifi_username == settings.username &&
+            previous.wifi_enterprise_pass == settings.enterprise_password &&
+            previous_ca.text == settings.ca_cert_pem && previous_client_cert.text == settings.client_cert_pem &&
+            previous_client_key.text == settings.client_key_pem &&
+            (previous_ca.exists || !blobExists(kWifiEapCaCertPath)) &&
+            (previous_client_cert.exists || !blobExists(kWifiEapClientCertPath)) &&
+            (previous_client_key.exists || !blobExists(kWifiEapClientKeyPath));
+        if (*unchanged) return true;
+    }
 
     if (!saveOrRemoveText(*this, kWifiEapCaCertPath, settings.ca_cert_pem) ||
         !saveOrRemoveText(*this, kWifiEapClientCertPath, settings.client_cert_pem) ||

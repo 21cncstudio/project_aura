@@ -56,6 +56,40 @@ void test_save_wifi_settings_preserves_spaces() {
     TEST_ASSERT_TRUE(storage.config().wifi_enabled);
 }
 
+void test_wifi_portal_retry_skips_writes_only_for_identical_credentials() {
+    StorageManager storage;
+    storage.begin();
+    Config::WifiSettings settings{};
+    settings.ssid = "lab";
+    settings.pass = "first password";
+    bool unchanged = false;
+    TEST_ASSERT_TRUE(storage.saveWiFiSettings(settings));
+    StorageManager::setTestForceSaveFailure(true);
+    TEST_ASSERT_TRUE(storage.saveWiFiSettings(settings, &unchanged));
+    TEST_ASSERT_TRUE(unchanged);
+    settings.pass = "second password";
+    TEST_ASSERT_FALSE(storage.saveWiFiSettings(settings, &unchanged));
+    TEST_ASSERT_FALSE(unchanged);
+    TEST_ASSERT_EQUAL_STRING("first password", storage.config().wifi_pass.c_str());
+
+    StorageManager::setTestForceSaveFailure(false);
+    settings.auth_mode = Config::WifiAuthMode::Enterprise;
+    settings.eap_method = Config::WifiEapMethod::Tls;
+    settings.ca_cert_pem = "root";
+    settings.client_cert_pem = "client";
+    settings.client_key_pem = "first key";
+    TEST_ASSERT_TRUE(storage.saveWiFiSettings(settings, &unchanged));
+    TEST_ASSERT_FALSE(unchanged);
+    TEST_ASSERT_TRUE(storage.saveWiFiSettings(settings, &unchanged));
+    TEST_ASSERT_TRUE(unchanged);
+    settings.client_key_pem = "replacement key";
+    TEST_ASSERT_TRUE(storage.saveWiFiSettings(settings, &unchanged));
+    TEST_ASSERT_FALSE(unchanged);
+    Config::WifiSettings stored{};
+    storage.loadWiFiSettings(stored);
+    TEST_ASSERT_EQUAL_STRING("replacement key", stored.client_key_pem.c_str());
+}
+
 void test_save_wifi_settings_rolls_back_on_failure() {
     StorageManager storage;
     storage.begin();
@@ -813,6 +847,7 @@ void test_last_good_retry_deadline_is_rollover_safe() {
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_save_wifi_settings_preserves_spaces);
+    RUN_TEST(test_wifi_portal_retry_skips_writes_only_for_identical_credentials);
     RUN_TEST(test_save_wifi_settings_rolls_back_on_failure);
     RUN_TEST(test_save_wifi_enterprise_settings_persists_certs);
     RUN_TEST(test_save_wifi_enterprise_settings_rolls_back_config_and_certs_on_failure);

@@ -1517,36 +1517,65 @@ static Reply form_post(const char *path, const std::string &body) {
 }
 static bool save_scan_ready() { return true; }
 static void s35_save_receipt() {
-    printf("\n== S35 real save handlers require the loaded page receipt ==\n");
-    set_mode(true);g_deferred.reset();g_ui.saves=0;g_save_send_fail=false;g_save_ota=false;g_ui.fail=false;
-    auto r=form_post("/save","ssid=lab&pass=12345678");
-    const auto body=body_of(r);
-    expect(r.status==200 && r.complete && body.find("123456789abcdef1")!=std::string::npos && body.find("window.addEventListener('load'")!=std::string::npos,
-        "complete page includes receipt and defers automatic confirmation to window load");
-    expect(g_ui.saves==1 && !g_deferred.pollDue(millis()+60000,save_scan_ready).wifi_start_sta && !g_deferred.pollDue(millis()+60300,save_scan_ready).wifi_start_sta,
-        "persisted settings and successful socket writes alone never switch AP off");
-    for(const char *bad : {"", "0", "0000000000000000", "123456789abcdef2", "123456789abcde+1", "123456789abcdef11"})
-        expect(form_post("/wifi/confirm",std::string("receipt=")+bad).status==409,"missing, wrong or malformed receipt rejected");
-    expect(!g_deferred.pollDue(millis()+60000,save_scan_ready).wifi_start_sta,"bad receipts leave AP pending");
-    r=form_post("/wifi/confirm","receipt=123456789abcdef1");
-    const uint32_t now=millis();
-    expect(r.status==200 && r.complete,"loaded page confirmation is accepted");
-    expect(!g_deferred.pollDue(now,save_scan_ready).wifi_start_sta && g_deferred.pollDue(now+200,save_scan_ready).wifi_start_sta,
-        "only confirmation schedules the transition after scan completion and grace");
-    form_post("/wifi/confirm","receipt=123456789abcdef1");
-    expect(!g_deferred.pollDue(now+1000,save_scan_ready).wifi_start_sta,"duplicate acknowledgement cannot start STA twice");
-    g_save_send_fail=true;++g_receipt;
-    r=form_post("/save","ssid=lab&pass=12345678");g_save_send_fail=false;
-    expect(!r.complete,"injected send failure truncates the save page");
-    expect(form_post("/wifi/confirm","receipt=123456789abcdef2").status==409 && !g_deferred.pollDue(millis()+60000,save_scan_ready).wifi_start_sta,
-        "failed stream is not armed even if its receipt is known");
-    g_ui.fail=true;r=form_post("/save","ssid=lab&pass=12345678");g_ui.fail=false;
-    expect(r.status==503 && form_post("/wifi/confirm","receipt=123456789abcdef2").status==409,"persistence failure cannot arm confirmation");
-    g_save_ota=true;r=form_post("/save","ssid=lab&pass=12345678");
-    expect(r.status==503 && form_post("/wifi/confirm","receipt=123456789abcdef2").status==503,"OTA rejects both save and confirm");g_save_ota=false;
+    set_mode(true);
+    g_deferred.reset();
+    g_ui.saves = 0;
+    g_receipt = 0x123456789abcdef1ULL;
+    const char *settings = "ssid=lab&pass=12345678";
+    const char *first = "receipt=123456789abcdef1";
+    auto r = form_post("/save", settings);
+    const auto body = body_of(r);
+    expect(r.status == 200 && r.complete && body.size() < 1024 &&
+           body.find("123456789abcdef1") != std::string::npos &&
+           body.find("action=\"/wifi/confirm\"") < body.find("<script>") &&
+           body.find("window.addEventListener('load'") != std::string::npos,
+           "compact saved page contains manual confirmation before the load handler");
+    expect(g_ui.saves == 1 && !g_deferred.pollDue(millis() + 60000, save_scan_ready).wifi_start_sta,
+           "saving alone leaves AP available");
+    for (const char *bad : {"", "0", "123456789abcdef2", "123456789abcde+1", "123456789abcdef11"})
+        expect(form_post("/wifi/confirm", std::string("receipt=") + bad).status == 409, "invalid receipt rejected");
+    expect(form_post("/wifi/confirm", first).status == 200, "loaded page confirmed");
+    const uint32_t now = millis();
+    expect(!g_deferred.pollDue(now, save_scan_ready).wifi_start_sta, "scan grace starts");
+    ++g_receipt;
+    r = form_post("/save", settings);
+    expect(body_of(r).find("123456789abcdef1") != std::string::npos && g_ui.saves == 1,
+           "identical POST returns the existing receipt without another write");
+    expect(g_deferred.pollDue(now + 200, save_scan_ready).wifi_start_sta, "retry preserves confirmed grace");
+    expect(form_post("/wifi/confirm", first).status == 200 &&
+           !g_deferred.pollDue(now + 400, save_scan_ready).wifi_start_sta,
+           "confirmation is idempotent after dispatch");
+    expect(form_post("/save", settings).status == 409, "dispatched transition cannot be replaced");
+
+    g_deferred.reset();
+    g_save_send_fail = true;
+    r = form_post("/save", settings);
+    g_save_send_fail = false;
+    expect(!r.complete && !g_deferred.pollDue(millis()+60000, save_scan_ready).wifi_start_sta,
+           "lost save response leaves the board in setup");
+    ++g_receipt;
+    r = form_post("/save", settings);
+    expect(r.complete && body_of(r).find("123456789abcdef2") != std::string::npos && g_ui.saves == 2,
+           "retry after lost response recovers the saved receipt");
+    g_ui.fail = true;
+    r = form_post("/save", "ssid=lab&pass=newpassword");
+    g_ui.fail = false;
+    expect(r.status == 503 && form_post("/wifi/confirm", "receipt=123456789abcdef2").status == 200,
+           "failed replacement preserves earlier receipt");
+    ++g_receipt;
+    r = form_post("/save", "ssid=lab&pass=newpassword");
+    expect(r.status == 200 && body_of(r).find("123456789abcdef4") != std::string::npos &&
+           form_post("/wifi/confirm", "receipt=123456789abcdef2").status == 409,
+           "changed password supersedes the earlier receipt");
+    g_save_ota = true;
+    expect(form_post("/save", settings).status == 503 && form_post("/wifi/confirm", first).status == 503,
+           "OTA rejects save and confirm");
+    g_save_ota = false;
     set_mode(false);
-    expect(form_post("/save","ssid=lab&pass=12345678").status==409 && form_post("/wifi/confirm","receipt=123456789abcdef2").status==409,"both operations require AP mode");
-    set_mode(true);g_deferred.reset();
+    expect(form_post("/save", settings).status == 409 && form_post("/wifi/confirm", first).status == 409,
+           "both operations require AP mode");
+    set_mode(true);
+    g_deferred.reset();
 }
 static void s36_plain_send_diagnostic() {
     printf("\n== S36 simple response failures enter the bounded HTTP history ==\n");

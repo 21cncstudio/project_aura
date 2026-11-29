@@ -78,42 +78,70 @@ void test_grace_handles_clock_wrap() {
     TEST_ASSERT_FALSE(state.pollDue(99, prepare_wifi).wifi_start_sta);
     TEST_ASSERT_TRUE(state.pollDue(100, prepare_wifi).wifi_start_sta);
 }
-void test_receipt_is_required_and_failed_response_cannot_confirm() {
-    WebDeferredActionsState s;s.beginWifiSave(42);
-    TEST_ASSERT_FALSE(s.pollDue(5000,prepare_wifi).wifi_start_sta);
-    TEST_ASSERT_FALSE(s.confirmWifiSave(42,5000,200));
-    s.armWifiSave(42,5000);
-    TEST_ASSERT_FALSE(s.confirmWifiSave(0,5000,200));
-    TEST_ASSERT_FALSE(s.confirmWifiSave(43,5000,200));
-    TEST_ASSERT_FALSE(s.pollDue(6000,prepare_wifi).wifi_start_sta);
-    TEST_ASSERT_TRUE(s.confirmWifiSave(42,6000,200));
-    TEST_ASSERT_FALSE(s.pollDue(6000,prepare_wifi).wifi_start_sta);
-    TEST_ASSERT_TRUE(s.confirmWifiSave(42,6199,200));
-    TEST_ASSERT_TRUE(s.pollDue(6200,prepare_wifi).wifi_start_sta);
-    TEST_ASSERT_TRUE(s.confirmWifiSave(42,6201,200));
-    TEST_ASSERT_FALSE(s.pollDue(9000,prepare_wifi).wifi_start_sta);
+void test_identical_retry_preserves_confirmed_transition() {
+    WebDeferredActionsState state;
+    bool reuse = false;
+    TEST_ASSERT_TRUE(state.beginWifiSave(1, 100, reuse));
+    TEST_ASSERT_FALSE(reuse);
+    TEST_ASSERT_FALSE(state.confirmWifiSave(1, 100, 200));
+    TEST_ASSERT_EQUAL_UINT64(1, state.finishWifiSave(1, true, true, 110));
+    TEST_ASSERT_FALSE(state.pollDue(115, prepare_wifi).wifi_start_sta);
+    TEST_ASSERT_TRUE(state.confirmWifiSave(1, 120, 200));
+    TEST_ASSERT_FALSE(state.pollDue(120, prepare_wifi).wifi_start_sta);
+    TEST_ASSERT_TRUE(state.beginWifiSave(2, 121, reuse));
+    TEST_ASSERT_TRUE(reuse);
+    TEST_ASSERT_FALSE(state.beginWifiSave(3, 122, reuse));
+    state.scheduleMqttSync(122, 2);
+    auto due = state.pollDue(320, prepare_wifi);
+    TEST_ASSERT_FALSE(due.wifi_start_sta);
+    TEST_ASSERT_TRUE(due.mqtt_sync);
+    TEST_ASSERT_EQUAL_UINT64(1, state.finishWifiSave(2, true, false, 321));
+    TEST_ASSERT_TRUE(state.pollDue(321, prepare_wifi).wifi_start_sta);
+    TEST_ASSERT_TRUE(state.confirmWifiSave(1, 322, 200));
+    TEST_ASSERT_FALSE(state.pollDue(600, prepare_wifi).wifi_start_sta);
+    TEST_ASSERT_FALSE(state.beginWifiSave(4, 600, reuse));
 }
-void test_superseded_expired_and_cancelled_receipts_cannot_switch() {
-    WebDeferredActionsState s;s.beginWifiSave(1);s.armWifiSave(1,0);
-    TEST_ASSERT_TRUE(s.confirmWifiSave(1,1,200));s.pollDue(2,prepare_wifi);
-    s.beginWifiSave(2);s.armWifiSave(1,3);
-    TEST_ASSERT_FALSE(s.confirmWifiSave(1,4,200));
-    TEST_ASSERT_FALSE(s.confirmWifiSave(2,4,200));
-    TEST_ASSERT_FALSE(s.pollDue(1000,prepare_wifi).wifi_start_sta);
-    s.armWifiSave(2,0xffffff00U);
-    TEST_ASSERT_TRUE(s.confirmWifiSave(2,100,200));
-    s.cancelWifiSave();s.scheduleMqttSync(0,1);
-    TEST_ASSERT_FALSE(s.confirmWifiSave(2,101,200));
-    auto due=s.pollDue(1000,prepare_wifi);TEST_ASSERT_FALSE(due.wifi_start_sta);TEST_ASSERT_TRUE(due.mqtt_sync);
-    s.beginWifiSave(3);s.armWifiSave(3,0xffffff00U);
-    TEST_ASSERT_FALSE(s.confirmWifiSave(3,uint32_t(0xffffff00U+600000),200));
-    TEST_ASSERT_FALSE(s.pollDue(700000,prepare_wifi).wifi_start_sta);
+
+void test_failed_changed_and_cancelled_saves_handle_earlier_receipt() {
+    WebDeferredActionsState state;
+    bool reuse = false;
+    TEST_ASSERT_TRUE(state.beginWifiSave(1, 100, reuse));
+    TEST_ASSERT_EQUAL_UINT64(1, state.finishWifiSave(1, true, true, 110));
+    TEST_ASSERT_TRUE(state.beginWifiSave(2, 120, reuse));
+    TEST_ASSERT_EQUAL_UINT64(0, state.finishWifiSave(2, false, false, 130));
+    TEST_ASSERT_TRUE(state.confirmWifiSave(1, 140, 200));
+    TEST_ASSERT_TRUE(state.beginWifiSave(3, 150, reuse));
+    TEST_ASSERT_EQUAL_UINT64(3, state.finishWifiSave(3, true, true, 160));
+    TEST_ASSERT_FALSE(state.confirmWifiSave(1, 170, 200));
+    TEST_ASSERT_FALSE(state.pollDue(1000, prepare_wifi).wifi_start_sta);
+    TEST_ASSERT_TRUE(state.beginWifiSave(4, 1001, reuse));
+    TEST_ASSERT_EQUAL_UINT64(0, state.finishWifiSave(4, false, true, 1002));
+    TEST_ASSERT_FALSE(state.confirmWifiSave(3, 1003, 200));
+    TEST_ASSERT_TRUE(state.beginWifiSave(5, 1004, reuse));
+    TEST_ASSERT_FALSE(reuse);
+    state.cancelWifiSave();
+    TEST_ASSERT_EQUAL_UINT64(0, state.finishWifiSave(5, true, true, 1005));
+    TEST_ASSERT_FALSE(state.confirmWifiSave(5, 1006, 200));
+}
+
+void test_retry_after_receipt_expires_across_wrap() {
+    WebDeferredActionsState state;
+    const uint32_t start = 0xffffff00U;
+    bool reuse = false;
+    TEST_ASSERT_TRUE(state.beginWifiSave(1, start, reuse));
+    TEST_ASSERT_EQUAL_UINT64(1, state.finishWifiSave(1, true, true, start));
+    TEST_ASSERT_TRUE(state.beginWifiSave(2, start + 599999U, reuse));
+    TEST_ASSERT_TRUE(reuse);
+    TEST_ASSERT_FALSE(state.confirmWifiSave(1, start + 600000U, 200));
+    TEST_ASSERT_EQUAL_UINT64(2, state.finishWifiSave(2, true, false, start + 600001U));
+    TEST_ASSERT_TRUE(state.confirmWifiSave(2, start + 600002U, 200));
 }
 
 int main(int, char **) {
     UNITY_BEGIN();
-    RUN_TEST(test_receipt_is_required_and_failed_response_cannot_confirm);
-    RUN_TEST(test_superseded_expired_and_cancelled_receipts_cannot_switch);
+    RUN_TEST(test_identical_retry_preserves_confirmed_transition);
+    RUN_TEST(test_failed_changed_and_cancelled_saves_handle_earlier_receipt);
+    RUN_TEST(test_retry_after_receipt_expires_across_wrap);
     RUN_TEST(test_wifi_grace_starts_at_completion_not_request);
     RUN_TEST(test_no_scan_still_gets_full_grace);
     RUN_TEST(test_later_scan_invalidates_elapsed_grace);

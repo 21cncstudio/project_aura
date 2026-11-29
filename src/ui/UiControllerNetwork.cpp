@@ -249,25 +249,30 @@ WebUiBridge::ApplyResult UiController::applyWifiSaveBridge(
     if (!controller) {
         return finalize_network_bridge_result(false, 503, "WiFi bridge unavailable");
     }
-    if (!controller->storage.saveWiFiSettings(update.settings)) {
+    bool unchanged = false;
+    if (!controller->storage.saveWiFiSettings(update.settings, update.can_reuse ? &unchanged : nullptr)) {
         WebUiBridge::ApplyResult result =
             finalize_network_bridge_result(false, 500, "Failed to persist WiFi settings");
         result.snapshot = controller->buildWebUiSnapshot();
         controller->publishWebUiSnapshot();
         return result;
     }
-    NetworkCommandQueue::WifiSettingsUpdate settings_update{};
-    settings_update.settings = update.settings;
-    if (!controller->networkCommandQueue.publishSavedWifiSettings(settings_update)) {
-        WebUiBridge::ApplyResult result =
-            finalize_network_bridge_result(false, 503, "Failed to apply WiFi settings");
-        result.snapshot = controller->buildWebUiSnapshot();
-        controller->publishWebUiSnapshot();
-        return result;
+    if (!unchanged) {
+        NetworkCommandQueue::WifiSettingsUpdate settings_update{};
+        settings_update.settings = update.settings;
+        if (!controller->networkCommandQueue.publishSavedWifiSettings(settings_update)) {
+            WebUiBridge::ApplyResult result =
+                finalize_network_bridge_result(false, 503, "Failed to apply WiFi settings");
+            result.wifi_settings_written = true;
+            result.snapshot = controller->buildWebUiSnapshot();
+            controller->publishWebUiSnapshot();
+            return result;
+        }
+        controller->markWebPagePanelDirty();
+        controller->data_dirty = true;
     }
-    controller->markWebPagePanelDirty();
-    controller->data_dirty = true;
     WebUiBridge::ApplyResult result = finalize_network_bridge_result(true, 200, nullptr);
+    result.wifi_settings_written = !unchanged;
     result.snapshot = controller->buildWebUiSnapshot();
     controller->publishWebUiSnapshot();
     return result;
@@ -484,7 +489,9 @@ void UiController::update_wifi_ui() {
         const char *status = UiText::StatusOff();
         if (wifi_enabled) {
             if (wifi_state == static_cast<int>(AuraNetworkManager::WIFI_STATE_STA_CONNECTED)) status = UiText::WifiStatusConnected();
-            else if (wifi_state == static_cast<int>(AuraNetworkManager::WIFI_STATE_AP_CONFIG)) status = UiText::WifiStatusApMode();
+            else if (wifi_state == static_cast<int>(AuraNetworkManager::WIFI_STATE_AP_CONFIG)) {
+                status = connectivity_.wifi_portal_settings_saved ? UiText::LabelWifiReconnect() : UiText::WifiStatusApMode();
+            }
             else if (wifi_state == static_cast<int>(AuraNetworkManager::WIFI_STATE_OFF) &&
                      wifi_retry_count >= WIFI_CONNECT_MAX_RETRIES) status = UiText::WifiStatusError();
             else if (wifi_state == static_cast<int>(AuraNetworkManager::WIFI_STATE_STA_CONNECTING) ||
@@ -505,7 +512,8 @@ void UiController::update_wifi_ui() {
         String safe_ssid;
         const String &ap_ssid = connectivity_.ap_ssid;
         const char *ssid_text = UiText::ValueMissing();
-        if (wifi_state == static_cast<int>(AuraNetworkManager::WIFI_STATE_STA_CONNECTED) && !wifi_ssid.isEmpty()) {
+        if ((wifi_state == static_cast<int>(AuraNetworkManager::WIFI_STATE_STA_CONNECTED) ||
+             connectivity_.wifi_portal_settings_saved) && !wifi_ssid.isEmpty()) {
             safe_ssid = wifi_label_safe(wifi_ssid);
             ssid_text = safe_ssid.c_str();
         } else if (wifi_state == static_cast<int>(AuraNetworkManager::WIFI_STATE_AP_CONFIG)) {

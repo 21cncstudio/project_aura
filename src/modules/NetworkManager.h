@@ -98,6 +98,7 @@ public:
     uint8_t retryCount() const { return wifi_retry_count_; }
     const String &scanOptions() const { return wifi_scan_options_; }
     bool scanInProgress() const { return wifi_scan_in_progress_; }
+    bool portalSettingsSaved() const { return wifi_portal_settings_saved_; }
 
 private:
     void registerServerRoutes();
@@ -155,6 +156,7 @@ private:
     WifiScanTransition wifi_scan_transition_;
     void buildScanOptions(int count);
     bool wifi_scan_in_progress_ = false;
+    bool wifi_portal_settings_saved_ = false;
     uint32_t wifi_scan_started_ms_ = 0;
     uint8_t wifi_retry_count_ = 0;
     uint32_t wifi_retry_at_ms_ = 0;

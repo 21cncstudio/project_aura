@@ -66,383 +66,124 @@ static const char kWifiPageTemplate[] PROGMEM = R"HTML(
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-    <title>Project Aura | WiFi Setup</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Aura Wi-Fi</title>
     <link rel="icon" href="data:,">
     <style>
-        :root {
-            color-scheme: dark;
-            --bg: #04080b;
-            --panel: rgba(17, 24, 29, 0.96);
-            --border: rgba(169, 199, 196, 0.18);
-            --primary: #2bb4bd;
-            --primary-hover: #57c4c2;
-            --primary-text: #041012;
-            --text: #f9fafb;
-            --text-dim: #9ca3af;
-            --item-hover: rgba(169, 199, 196, 0.06);
-            --item-selected: rgba(43, 180, 189, 0.12);
-            --danger: #ef4444;
-        }
-
-        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-
-        body, html {
-            margin: 0; padding: 0;
-            height: 100%; width: 100%;
-            overflow: hidden;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-            background-color: var(--bg);
-            color: var(--text);
-        }
-
-        body {
-            display: flex; align-items: center; justify-content: center;
-        }
-
-        .aura {
-            position: fixed; width: 300px; height: 300px; border-radius: 50%;
-            background: radial-gradient(circle, var(--primary) 0%, transparent 70%);
-            filter: blur(60px); opacity: 0.15; z-index: -1;
-            animation: move 10s infinite alternate;
-        }
-        .aura-1 { top: -50px; left: -50px; }
-        .aura-2 { bottom: -50px; right: -50px; animation-delay: -5s; }
-
-        @keyframes move {
-            from { transform: translate(0, 0); }
-            to { transform: translate(50px, 50px); }
-        }
-
-        .container {
-            width: 100%; max-width: 420px; height: 100%;
-            padding: 20px;
-            display: flex; flex-direction: column;
-            justify-content: center;
-        }
-
-        .card {
-            width: 100%;
-            background: var(--panel);
-            backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
-            border: 1px solid var(--border);
-            border-radius: 32px;
-            padding: 32px;
-            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
-            display: flex; flex-direction: column;
-            max-height: 95vh;
-            position: relative;
-            overflow-x: hidden;
-            overflow-y: auto;
-        }
-
-        .header {
-            text-align: center; margin-bottom: 20px; flex-shrink: 0;
-            display: flex; flex-direction: column; align-items: center;
-        }
-
-        .logo {
-            width: 48px; height: 48px;
-            background: rgba(43, 180, 189, 0.12);
-            border: 1px solid rgba(43, 180, 189, 0.3);
-            border-radius: 16px;
-            display: flex; align-items: center; justify-content: center;
-            margin-bottom: 12px; color: var(--primary);
-        }
-
-        h2 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.025em; }
-        .subtitle { color: var(--text-dim); font-size: 13px; margin-top: 4px; }
-
-        form {
-            display: flex; flex-direction: column;
-            flex: 1; min-height: 0;
-        }
-
-        .label-row {
-            display: flex; justify-content: space-between; align-items: center;
-            margin-bottom: 8px; padding: 0 4px;
-        }
-
-        label {
-            font-size: 10px; font-weight: 700; text-transform: uppercase;
-            letter-spacing: 0.08em; color: var(--text-dim);
-        }
-
-        .rescan-btn {
-            background: none; border: none; padding: 4px 8px; margin-right: -8px;
-            font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
-            color: var(--primary);
-            cursor: pointer; display: flex; align-items: center; gap: 4px;
-            border-radius: 6px; transition: opacity 0.2s;
-            text-decoration: none;
-        }
-        .rescan-btn:hover { opacity: 0.8; }
-
-        .network-list-container {
-            flex: 1;
-            min-height: 120px;
-            background: rgba(7, 16, 20, 0.72);
-            border: 1px solid var(--border);
-            border-radius: 16px;
-            overflow: hidden;
-            display: flex; flex-direction: column;
-            margin-bottom: 16px;
-        }
-
-        .network-list {
-            flex: 1; overflow-y: auto;
-            scrollbar-width: thin; scrollbar-color: var(--border) transparent;
-        }
-        .network-list::-webkit-scrollbar { width: 4px; }
-        .network-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 10px; }
-
-        .network-item {
-            display: flex; align-items: center; padding: 12px 16px;
-            cursor: pointer; transition: all 0.2s;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-        }
-        .network-item:last-child { border-bottom: none; }
-        .network-item:hover { background: var(--item-hover); }
-
-        .network-item.selected {
-            background: var(--item-selected);
-            border-left: 3px solid var(--primary);
-            padding-left: 13px;
-        }
-
-        .network-icon {
-            margin-right: 12px;
-            color: var(--text-dim);
-            display: flex;
-            width: 16px;
-            height: 16px;
-            flex: 0 0 16px;
-            position: relative;
-        }
-        .network-icon:empty::before {
-            content: '';
-            position: absolute;
-            left: 1px;
-            bottom: 1px;
-            width: 3px;
-            height: 5px;
-            border-radius: 1px;
-            background: currentColor;
-            box-shadow:
-                4px -2px 0 0 currentColor,
-                8px -4px 0 0 currentColor;
-        }
-        .network-item.selected .network-icon { color: var(--primary); }
-
-        .network-info { flex: 1; min-width: 0; }
-        .network-name { display: block; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .network-meta { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
-
-        .pass-section, .auth-section, .enterprise-section, .field { flex-shrink: 0; margin-bottom: 8px; }
-
-        .input-wrapper { position: relative; }
-
-        input[type="password"], input[type="text"], select, textarea {
-            width: 100%;
-            background: rgba(7, 16, 20, 0.86);
-            border: 1px solid var(--border);
-            border-radius: 14px;
-            padding: 14px 44px 14px 14px;
-            color: white; font-size: 15px;
-            transition: all 0.2s; outline: none;
-        }
-        select, textarea, .field input { padding-right: 14px; }
-        textarea { min-height: 82px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
-        input:focus, select:focus, textarea:focus {
-            border-color: var(--primary);
-        }
-
-        .mode-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-        .mode-btn {
-            border: 1px solid var(--border); background: rgba(7, 16, 20, 0.72);
-            color: var(--text-dim); border-radius: 14px; padding: 11px 10px;
-            font-weight: 700; cursor: pointer;
-        }
-        .mode-btn.active { border-color: var(--primary); color: var(--text); background: rgba(43, 180, 189, 0.16); }
+        :root { color-scheme: dark; font: 16px system-ui,sans-serif; background: #071014; color: #f3f6f6; }
+        body { max-width: 32rem; margin: auto; padding: 1rem; }
+        input, select, textarea, button { font: inherit; box-sizing: border-box; padding: .45rem; }
+        input, textarea { width: 100%; }
         .hidden { display: none; }
-        .warning { font-size: 11px; color: #fbbf24; line-height: 1.4; margin: 4px 0 8px; }
-
-        .eye-btn {
-            position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
-            background: none; border: none; padding: 6px;
-            color: var(--text-dim); cursor: pointer;
-            border-radius: 8px; display: flex; width: 34px; height: 34px;
-            align-items: center; justify-content: center;
-        }
-        .eye-btn:hover { background: rgba(255, 255, 255, 0.05); color: var(--text); }
-
-        button[type="submit"] {
-            width: 100%;
-            background: var(--primary); color: var(--primary-text);
-            border: none; border-radius: 16px; padding: 16px;
-            font-size: 15px; font-weight: 700;
-            cursor: pointer; transition: all 0.2s;
-            box-shadow: 0 10px 18px -5px rgba(43, 180, 189, 0.28);
-            flex-shrink: 0; margin-top: 8px;
-        }
-        button[type="submit"]:hover { background: var(--primary-hover); }
-        button[type="submit"]:disabled {
-            opacity: 0.5; cursor: not-allowed; box-shadow: none;
-            background: #141e22; color: #9ca3af;
-        }
-
-        .footer {
-            margin-top: 16px; text-align: center;
-            font-size: 11px; color: var(--text-dim); opacity: 0.6;
-            flex-shrink: 0;
-        }
-
-        @media (max-width: 480px) {
-            .card { padding: 24px 20px; border-radius: 28px; }
-            .logo { width: 40px; height: 40px; }
-            h2 { font-size: 20px; }
-        }
-
-        @keyframes spin { 100% { transform: rotate(360deg); } }
+        .network-list { max-height: 12rem; overflow: auto; }
+        .network-item, .field, .label-row { padding: .35rem 0; }
+        .network-item { cursor: pointer; }
+        .selected, .active, a { color: #57c4c2; }
+        .warning, .network-meta { font-size: .85rem; }
     </style>
 </head>
 <body>
-    <div class="aura aura-1"></div>
-    <div class="aura aura-2"></div>
-
-    <div class="container">
-        <div class="card">
-            <div class="header">
-                <div class="logo">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M5 12.55a11 11 0 0 1 14.08 0"></path>
-                        <path d="M1.42 9a16 16 0 0 1 21.16 0"></path>
-                        <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
-                        <line x1="12" y1="20" x2="12.01" y2="20"></line>
-                    </svg>
-                </div>
-                <h2>Project Aura</h2>
-                <div class="subtitle">WiFi Configuration</div>
+    <h1>WiFi Configuration</h1>
+    <form method="post" action="/save" id="wifi-form">
+        <label for="selected-ssid">Network name (SSID)</label>
+        <input name="ssid" id="selected-ssid" required autocomplete="off">
+        <div id="personal-pass-section">
+            <label for="pass">Password (blank for open Wi-Fi)</label>
+            <input type="password" name="pass" id="pass" autocomplete="current-password" maxlength="63">
+        </div>
+        <button type="submit" id="submit-btn">Connect</button>
+        <input type="hidden" name="auth_mode" id="auth-mode" value="personal">
+        <label id="show-password-label"><input type="checkbox" style="width:auto" onchange="document.getElementById('pass').type=this.checked?'text':'password'"> Show password</label>
+        <div class="auth-section">
+            <div class="label-row">
+                <label>Security</label>
             </div>
-
-            <form method="POST" action="/save" id="wifi-form">
-                <input type="hidden" name="ssid" id="selected-ssid">
-                <input type="hidden" name="auth_mode" id="auth-mode" value="personal">
-
-                <div class="auth-section">
-                    <div class="label-row">
-                        <label>Security</label>
-                    </div>
-                    <div class="mode-toggle">
-                        <button type="button" class="mode-btn active" id="mode-personal" onclick="setAuthMode('personal')">Personal</button>
-                        <button type="button" class="mode-btn" id="mode-enterprise" onclick="setAuthMode('enterprise')">Enterprise</button>
-                    </div>
-                </div>
-
-                <div class="label-row">
-                    <label>Select Network</label>
-                    <a href="/wifi?scan=1" class="rescan-btn" id="rescan-btn">
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"></path><path d="M3 12a9 9 0 0 1 15-6.7L21 8"></path><path d="M3 22v-6h6"></path><path d="M21 12a9 9 0 0 1-15 6.7L3 16"></path></svg>
-                        Rescan
-                    </a>
-                </div>
-
-                <div class="network-list-container">
-                    <div class="network-list" id="network-list">
-                        {{SSID_ITEMS}}
-                        <div class="network-item" data-manual="1">
-                            <div class="network-icon">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
-                            </div>
-                            <div class="network-info">
-                                <span class="network-name">Manual Entry</span>
-                                <span class="network-meta">Add hidden network</span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="pass-section" id="personal-pass-section">
-                    <div class="label-row">
-                        <label for="pass">Password</label>
-                    </div>
-                    <div class="input-wrapper">
-                        <input type="password" name="pass" id="pass" placeholder="Enter password" autocomplete="current-password" minlength="8" maxlength="63" title="Leave blank for an open network, or enter an 8-63 byte password">
-                        <button type="button" class="eye-btn" onclick="togglePass()" title="Show password">
-                            <svg id="eye-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-                        </button>
-                    </div>
-                </div>
-
-                <div class="enterprise-section hidden" id="enterprise-section">
-                    <div class="field">
-                        <div class="label-row"><label for="eap-method">EAP Method</label></div>
-                        <select name="eap_method" id="eap-method" onchange="updateEnterpriseFields()">
-                            <option value="peap" selected>PEAP</option>
-                            <option value="ttls">TTLS</option>
-                            <option value="tls">TLS</option>
-                        </select>
-                    </div>
-                    <div class="field hidden" id="ttls-phase2-row">
-                        <div class="label-row"><label for="ttls-phase2">TTLS Phase 2</label></div>
-                        <select name="ttls_phase2" id="ttls-phase2">
-                            <option value="mschapv2" selected>MSCHAPv2</option>
-                            <option value="pap">PAP</option>
-                            <option value="chap">CHAP</option>
-                            <option value="mschap">MSCHAP</option>
-                            <option value="eap">EAP</option>
-                        </select>
-                    </div>
-                    <div class="field">
-                        <div class="label-row"><label for="identity">Identity</label></div>
-                        <input type="text" name="identity" id="identity" placeholder="Outer identity or username" autocomplete="username">
-                    </div>
-                    <div class="field" id="enterprise-user-row">
-                        <div class="label-row"><label for="username">Username</label></div>
-                        <input type="text" name="username" id="username" placeholder="Enterprise username" autocomplete="username">
-                    </div>
-                    <div class="field" id="enterprise-pass-row">
-                        <div class="label-row"><label for="enterprise-password">Enterprise Password</label></div>
-                        <div class="input-wrapper">
-                            <input type="password" name="enterprise_password" id="enterprise-password" placeholder="Enterprise password" autocomplete="current-password">
-                            <button type="button" class="eye-btn" onclick="toggleEnterprisePass()" title="Show password">
-                                <svg id="enterprise-eye-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-                            </button>
-                        </div>
-                    </div>
-                    <div class="warning" id="ca-warning">CA certificate is optional. Without CA verification, PEAP/TTLS can leak your Enterprise username and password to a fake access point. Use this only for advanced testing or when your network explicitly requires it.</div>
-                    <div class="field">
-                        <div class="label-row"><label for="ca-cert-pem">CA Certificate</label></div>
-                        <textarea name="ca_cert_pem" id="ca-cert-pem" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
-                    </div>
-                    <div id="tls-fields" class="hidden">
-                        <div class="field">
-                            <div class="label-row"><label for="client-cert-pem">Client Certificate</label></div>
-                            <textarea name="client_cert_pem" id="client-cert-pem" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
-                        </div>
-                        <div class="field">
-                            <div class="label-row"><label for="client-key-pem">Client Private Key</label></div>
-                            <textarea name="client_key_pem" id="client-key-pem" placeholder="-----BEGIN PRIVATE KEY-----"></textarea>
-                        </div>
-                    </div>
-                </div>
-
-                <button type="submit" id="submit-btn" disabled>Connect Now</button>
-            </form>
+            <div class="mode-toggle">
+                <button type="button" class="mode-btn active" id="mode-personal" onclick="setAuthMode('personal')">Personal</button>
+                <button type="button" class="mode-btn" id="mode-enterprise" onclick="setAuthMode('enterprise')">Enterprise</button>
+            </div>
         </div>
 
-        <div class="footer">
-            Powered by 21CNCStudio
+        <div class="label-row">
+            <label>Select Network</label>
+            <a href="/wifi?scan=1" class="rescan-btn" id="rescan-btn">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"></path><path d="M3 12a9 9 0 0 1 15-6.7L21 8"></path><path d="M3 22v-6h6"></path><path d="M21 12a9 9 0 0 1-15 6.7L3 16"></path></svg>
+                Rescan
+            </a>
         </div>
-    </div>
+
+        <div class="network-list-container">
+            <div class="network-list" id="network-list">
+                {{SSID_ITEMS}}
+            </div>
+        </div>
+        <div class="enterprise-section hidden" id="enterprise-section">
+            <div class="field">
+                <div class="label-row"><label for="eap-method">EAP Method</label></div>
+                <select name="eap_method" id="eap-method" onchange="updateEnterpriseFields()">
+                    <option value="peap" selected>PEAP</option>
+                    <option value="ttls">TTLS</option>
+                    <option value="tls">TLS</option>
+                </select>
+            </div>
+            <div class="field hidden" id="ttls-phase2-row">
+                <div class="label-row"><label for="ttls-phase2">TTLS Phase 2</label></div>
+                <select name="ttls_phase2" id="ttls-phase2">
+                    <option value="mschapv2" selected>MSCHAPv2</option>
+                    <option value="pap">PAP</option>
+                    <option value="chap">CHAP</option>
+                    <option value="mschap">MSCHAP</option>
+                    <option value="eap">EAP</option>
+                </select>
+            </div>
+            <div class="field">
+                <div class="label-row"><label for="identity">Identity</label></div>
+                <input type="text" name="identity" id="identity" placeholder="Outer identity or username" autocomplete="username">
+            </div>
+            <div class="field" id="enterprise-user-row">
+                <div class="label-row"><label for="username">Username</label></div>
+                <input type="text" name="username" id="username" placeholder="Enterprise username" autocomplete="username">
+            </div>
+            <div class="field" id="enterprise-pass-row">
+                <div class="label-row"><label for="enterprise-password">Enterprise Password</label></div>
+                <div class="input-wrapper">
+                    <input type="password" name="enterprise_password" id="enterprise-password" placeholder="Enterprise password" autocomplete="current-password">
+                    <button type="button" class="eye-btn" onclick="toggleEnterprisePass()" title="Show password">
+                        <svg id="enterprise-eye-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                    </button>
+                </div>
+            </div>
+            <div class="warning" id="ca-warning">CA certificate is optional. Without CA verification, PEAP/TTLS can leak your Enterprise username and password to a fake access point. Use this only for advanced testing or when your network explicitly requires it.</div>
+            <div class="field">
+                <div class="label-row"><label for="ca-cert-pem">CA Certificate</label></div>
+                <textarea name="ca_cert_pem" id="ca-cert-pem" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+            </div>
+            <div id="tls-fields" class="hidden">
+                <div class="field">
+                    <div class="label-row"><label for="client-cert-pem">Client Certificate</label></div>
+                    <textarea name="client_cert_pem" id="client-cert-pem" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+                </div>
+                <div class="field">
+                    <div class="label-row"><label for="client-key-pem">Client Private Key</label></div>
+                    <textarea name="client_key_pem" id="client-key-pem" placeholder="-----BEGIN PRIVATE KEY-----"></textarea>
+                </div>
+            </div>
+        </div>
+
+    </form>
 
     <script>
+        var editingWifi = false;
+
         function setAuthMode(mode) {
+            editingWifi = true;
             var enterprise = mode === 'enterprise';
             document.getElementById('auth-mode').value = enterprise ? 'enterprise' : 'personal';
             document.getElementById('mode-personal').classList.toggle('active', !enterprise);
             document.getElementById('mode-enterprise').classList.toggle('active', enterprise);
             document.getElementById('personal-pass-section').classList.toggle('hidden', enterprise);
+            document.getElementById('pass').disabled = enterprise;
+            document.getElementById('show-password-label').classList.toggle('hidden', enterprise);
             document.getElementById('enterprise-section').classList.toggle('hidden', !enterprise);
             updateEnterpriseFields();
         }
@@ -471,13 +212,7 @@ static const char kWifiPageTemplate[] PROGMEM = R"HTML(
             for (var i = 0; i < items.length; i++) items[i].classList.remove('selected');
             element.classList.add('selected');
 
-            var submitBtn = document.getElementById('submit-btn');
-            submitBtn.disabled = false;
-            submitBtn.textContent = 'Connect to ' + (ssid.length > 15 ? ssid.substring(0, 12) + '...' : ssid);
-
-            if (element && element.getAttribute('data-manual') !== '1') {
-                setAuthMode(element.getAttribute('data-enterprise') === '1' ? 'enterprise' : 'personal');
-            }
+            setAuthMode(element.getAttribute('data-enterprise') === '1' ? 'enterprise' : 'personal');
 
             setTimeout(function() {
                 var focusEl = document.getElementById(document.getElementById('auth-mode').value === 'enterprise' ? 'identity' : 'pass');
@@ -485,22 +220,16 @@ static const char kWifiPageTemplate[] PROGMEM = R"HTML(
             }, 100);
         }
 
-        function handleManualEntry(element) {
-            var ssid = prompt("Enter Network Name (SSID):");
-            if (ssid === null || ssid.length === 0) return;
-
-            var nameEl = element.querySelector('.network-name');
-            var metaEl = element.querySelector('.network-meta');
-
-            if (nameEl) nameEl.textContent = ssid;
-            if (metaEl) metaEl.textContent = "Manual Entry";
-
-            element.setAttribute('data-ssid', ssid);
-            selectNetwork(ssid, element);
+        // The basic form works before this script arrives. Check its values too,
+        // including credentials that the browser may already have autofilled.
+        function wifiFormInUse() {
+            return editingWifi || !!document.getElementById('selected-ssid').value ||
+                !!document.getElementById('pass').value;
         }
 
         function watchScanProgress() {
             var poll = function() {
+                if (wifiFormInUse()) return;
                 // XHR keeps this captive page usable without async/fetch or
                 // AbortController. The deadline covers headers AND the body.
                 var request = new XMLHttpRequest();
@@ -520,7 +249,7 @@ static const char kWifiPageTemplate[] PROGMEM = R"HTML(
                             if (!payload || payload.success !== true ||
                                 typeof payload.scan_in_progress !== 'boolean') throw new Error('Invalid scan status');
                             if (payload.scan_in_progress === false) {
-                                window.location.replace('/wifi');
+                                if (!wifiFormInUse()) window.location.replace('/wifi');
                                 return;
                             }
                             nextDelay = 5000;
@@ -530,7 +259,7 @@ static const char kWifiPageTemplate[] PROGMEM = R"HTML(
                     } else {
                         request.abort();
                     }
-                    setTimeout(poll, nextDelay);
+                    if (!wifiFormInUse()) setTimeout(poll, nextDelay);
                 }
                 request.onreadystatechange = function() {
                     if (request.readyState === 4) finish(true);
@@ -548,15 +277,14 @@ static const char kWifiPageTemplate[] PROGMEM = R"HTML(
 
         document.addEventListener('DOMContentLoaded', function() {
             setupNetworkItems();
+            var form = document.getElementById('wifi-form');
+            function markEditing() { editingWifi = true; }
+            form.addEventListener('input', markEditing);
+            form.addEventListener('change', markEditing);
+            form.addEventListener('submit', markEditing);
 
             var scanInProgress = {{SCAN_IN_PROGRESS}};
             if (scanInProgress) {
-                var rescanBtn = document.getElementById('rescan-btn');
-                if (rescanBtn) {
-                    rescanBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="animation: spin 1s linear infinite"><path d="M21 2v6h-6"></path><path d="M3 12a9 9 0 0 1 15-6.7L21 8"></path><path d="M3 22v-6h6"></path><path d="M21 12a9 9 0 0 1-15 6.7L3 16"></path></svg> Scanning...';
-                    rescanBtn.style.pointerEvents = 'none';
-                    rescanBtn.style.opacity = '0.7';
-                }
                 watchScanProgress();
             }
         });
@@ -565,24 +293,8 @@ static const char kWifiPageTemplate[] PROGMEM = R"HTML(
             var items = document.querySelectorAll('.network-item');
             for (var i = 0; i < items.length; i++) {
                 items[i].addEventListener('click', function() {
-                    if (this.getAttribute('data-manual') === '1') {
-                        handleManualEntry(this);
-                    } else {
-                        selectNetwork(this.getAttribute('data-ssid'), this);
-                    }
+                    selectNetwork(this.getAttribute('data-ssid'), this);
                 });
-            }
-        }
-
-        function togglePass() {
-            var x = document.getElementById("pass");
-            var svg = document.getElementById("eye-svg");
-            if (x.type === "password") {
-                x.type = "text";
-                svg.innerHTML = '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line>';
-            } else {
-                x.type = "password";
-                svg.innerHTML = '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle>';
             }
         }
 
@@ -602,130 +314,22 @@ static const char kWifiPageTemplate[] PROGMEM = R"HTML(
 </html>
 )HTML";
 
-static const char kWifiSavePage[] PROGMEM = R"HTML(
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-    <title>Project Aura | Setup</title>
-    <link rel="icon" href="data:,">
-    <style>
-        :root {
-            color-scheme: dark;
-            --bg: #04080b;
-            --panel: rgba(17, 24, 29, 0.96);
-            --border: rgba(169, 199, 196, 0.18);
-            --primary: #2bb4bd;
-            --text: #f9fafb;
-            --text-dim: #9ca3af;
-        }
-        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-        body, html {
-            margin: 0; padding: 0; height: 100%; width: 100%;
-            overflow: hidden; font-family: -apple-system, system-ui, sans-serif;
-            background-color: var(--bg); color: var(--text);
-        }
-        body {
-            display: flex; align-items: center; justify-content: center;
-        }
-        .aura {
-            position: fixed; width: 300px; height: 300px; border-radius: 50%;
-            background: radial-gradient(circle, var(--primary) 0%, transparent 70%);
-            filter: blur(60px); opacity: 0.15; z-index: -1;
-            animation: move 10s infinite alternate cubic-bezier(0.45, 0, 0.55, 1);
-        }
-        .aura-1 { top: -50px; left: -50px; }
-        .aura-2 { bottom: -50px; right: -50px; animation-delay: -5s; }
-        @keyframes move { from { transform: translate(0, 0); } to { transform: translate(50px, 50px); } }
-
-        .container {
-            width: 100%; max-width: 420px; height: 100%; padding: 20px;
-            display: flex; flex-direction: column; align-items: center; justify-content: center;
-        }
-
-        .card {
-            width: 100%; padding: 40px 32px;
-            background: var(--panel); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
-            border: 1px solid var(--border); border-radius: 32px;
-            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
-            text-align: center;
-            max-height: calc(100vh - 72px); overflow-y: auto;
-        }
-        .logo {
-            width: 56px; height: 56px; background: rgba(43, 180, 189, 0.12);
-            border: 1px solid rgba(43, 180, 189, 0.3); border-radius: 18px;
-            display: flex; align-items: center; justify-content: center;
-            margin: 0 auto 16px; color: var(--primary);
-        }
-        h2 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.025em; }
-        .main-text { font-size: 20px; font-weight: 700; margin: 16px 0 8px; }
-        .sub-text { font-size: 14px; color: var(--text-dim); line-height: 1.5; margin: 0; }
-        .hint { margin-top: 16px; font-size: 12px; color: var(--text-dim); opacity: 0.8; }
-        .footer { margin-top: 16px; font-size: 11px; color: var(--text-dim); opacity: 0.6; }
-    </style>
-</head>
-<body>
-    <div class="aura aura-1"></div>
-    <div class="aura aura-2"></div>
-
-    <div class="container">
-        <div class="card">
-            <div class="logo">
-                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"></path><path d="M1.42 9a16 16 0 0 1 21.16 0"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><line x1="12" y1="20" x2="12.01" y2="20"></line></svg>
-            </div>
-            <h2>Project Aura</h2>
-            <div class="main-text" id="status">Settings saved</div>
-            <p class="sub-text">
-                Once Aura starts connecting to your Wi-Fi network,
-                Wait about {{WAIT_SECONDS}} seconds, then open:
-                <br><code>http://&lt;ip&gt;/dashboard</code>
-            </p>
-            <div class="hint">
-                Use the IP shown on the device screen or router DHCP list.
-                You can also try: <code>{{HOSTNAME_DASHBOARD_URL}}</code>
-                <br>
-                AP address <code>http://192.168.4.1</code> is only valid in setup mode.
-            </div>
-            <form id="connect" method="post" action="/wifi/confirm">
-                <input type="hidden" name="receipt" value="{{WIFI_RECEIPT}}">
-                <button type="submit">Connect to Wi-Fi</button>
-            </form>
-            <p class="hint" id="connect-hint">With JavaScript enabled, connection starts automatically after this page loads. Otherwise, press Connect to Wi-Fi.</p>
-        </div>
-        <div class="footer">Powered by 21CNCStudio</div>
-    </div>
-<script>
-(function () {
+static const char kWifiSavePage[] PROGMEM = R"HTML(<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aura Wi-Fi</title><body><h1>Settings saved</h1>
+<form id="connect" method="post" action="/wifi/confirm"><input type="hidden" name="receipt" value="{{WIFI_RECEIPT}}">
+<button>Connect to Wi-Fi</button></form>
+<p>If Aura still shows setup, tap RECONNECT on its Wi-Fi screen.</p>
+<p>After about {{WAIT_SECONDS}} seconds, open the IP on Aura or {{HOSTNAME_DASHBOARD_URL}}.</p>
+<script>window.addEventListener('load', function () {
     var form = document.getElementById('connect');
-    var busy = false;
-    function connect(event) {
-        if (event) event.preventDefault();
-        if (busy) return;
-        busy = true;
-        document.getElementById('status').textContent = 'Starting connection';
-        document.getElementById('connect-hint').textContent = 'Aura may leave this setup network now. If its screen still shows setup, you can retry Connect to Wi-Fi.';
-        var request = new XMLHttpRequest();
-        request.open('POST', '/wifi/confirm');
-        request.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
-        request.timeout = 8000;
-        request.onloadend = function () {
-            busy = false;
-            if (request.status === 409) {
-                document.getElementById('connect-hint').textContent = 'Setup page expired. Open Wi-Fi setup and save again.';
-            } else if (request.status === 503) {
-                document.getElementById('connect-hint').textContent = 'Aura is busy updating. Retry Connect to Wi-Fi when the update finishes.';
-            }
-        };
-        request.send('receipt=' + encodeURIComponent(form.elements.receipt.value));
-    }
-    form.addEventListener('submit', connect);
-    window.addEventListener('load', function () { connect(); });
-})();
-</script>
-</body>
-</html>
-)HTML";
+    var request = new XMLHttpRequest();
+    request.open('POST', form.action, true);
+    request.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+    request.timeout = 8000;
+    request.send('receipt=' + encodeURIComponent(form.elements.receipt.value));
+});</script>
+</body></html>)HTML";
 
 static const char kDiagPageTemplate[] PROGMEM = R"HTML(
 <!DOCTYPE html>

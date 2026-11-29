@@ -314,11 +314,15 @@ static void a2() { S("A2 OFF during scan");
     finish(); }
 static void a3() { S("A3 forget during scan, Wi-Fi stays enabled");
     boot(true, ""); until(scan_live, 500);
+    expect(!nm->portalSettingsSaved(), "fresh AP has no saved-settings hint");
+    command([] { nm->applySavedWiFiSettings(saved("home")); });
+    expect(nm->portalSettingsSaved(), "AP shows the saved-settings hint even without a browser confirmation");
     command([] { nm->clearCredentials(); });
     expect(g.erase == 0, "erase deferred until scan ended");
     until([] { return g.softaps >= 2; }, 800); run_for(30);
     expect(g.erase == 1 && g.softaps == 2 && g.begins == 0 && st->clears == 1, "erase once, AP restarted, stored credentials cleared");
     expect(nm->state() == AuraNetworkManager::WIFI_STATE_AP_CONFIG && g.scan_starts == 2, "AP config state and a new scan");
+    expect(!nm->portalSettingsSaved(), "fresh AP session clears the hint");
     finish(); }
 static void a4() { S("A4 save network during AP scan (main setup path)");
     boot(true, ""); until(scan_live, 500);

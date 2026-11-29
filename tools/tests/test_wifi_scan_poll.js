@@ -15,7 +15,7 @@ const syntax = spawnSync(process.execPath, ['--expose-internals', '-e',
     { input: pageScript, encoding: 'utf8' });
 assert.equal(syntax.status, 0, 'entire Wi-Fi page must parse as ES5: ' + syntax.stderr);
 console.log('[PASS] entire captive page parses as ES5');
-const start = pageScript.indexOf('        function watchScanProgress()');
+const start = pageScript.indexOf('        function wifiFormInUse()');
 const end = pageScript.indexOf("        document.addEventListener('DOMContentLoaded'", start);
 assert(start >= 0 && end > start);
 const source = pageScript.slice(start, end) + '\nwatchScanProgress();';
@@ -40,6 +40,7 @@ function scenario(kind) {
             if (first && kind === 'headers-hang') return;
             this.task = schedule(() => {
                 if (!this.pending) return;
+                if (kind === 'editing-in-flight' || kind === 'submitted-in-flight') context.editingWifi = true;
                 const ready = this.onreadystatechange, error = this.onerror;
                 this.status = first && kind === 'http-error' ? 503 : 200;
                 this.readyState = 3; this.responseText = '{"success":true,';
@@ -70,11 +71,14 @@ function scenario(kind) {
             this.readyState = 0;
         }
     }
-    vm.runInNewContext(source, {
+    const context = {
+        editingWifi: false,
+        document: { getElementById: () => ({value: kind === 'early-input' ? 'home' : ''}) },
         XMLHttpRequest: XHR, Promise: undefined, fetch: undefined, AbortController: undefined,
         Date: { now: () => now }, setTimeout: schedule, clearTimeout: id => timers.delete(id),
         window: { location: { replace: url => redirects.push(url) } }
-    });
+    };
+    vm.runInNewContext(source, context);
     function advance(ms) {
         const until = now + ms;
         for (let guard = 0; guard < 100; guard++) {
@@ -85,7 +89,15 @@ function scenario(kind) {
         assert.fail('unbounded timer loop');
     }
     advance(1999); assert.equal(calls, 0);
-    advance(1); assert.equal(calls, 1);
+    advance(1);
+    if (kind === 'early-input' || kind === 'editing-in-flight' || kind === 'submitted-in-flight') {
+        advance(60000);
+        assert.equal(calls, kind === 'early-input' ? 0 : 1);
+        assert.deepEqual(redirects, []);
+        assert.equal(timers.size, 0);
+        return;
+    }
+    assert.equal(calls, 1);
     const done = kind === 'complete' || kind === 'late-events';
     if (kind.endsWith('-hang')) {
         advance(14999); assert.equal(aborted, 0); assert.equal(calls, 1); assert.equal(redirects.length, 0);
@@ -110,7 +122,7 @@ function legacySelection() {
     const elements = new Map();
     function element(id) {
         if (!elements.has(id)) elements.set(id, {
-            value: '', disabled: true, classes: new Set(), events: {},
+            value: '', disabled: false, classes: new Set(), events: {},
             classList: {
                 add(name) { element(id).classes.add(name); },
                 remove(name) { element(id).classes.delete(name); },
@@ -133,7 +145,9 @@ function legacySelection() {
         },
         setTimeout(fn) { fn(); }
     });
-    ready(); first.events.click.call(first); second.events.click.call(second);
+    ready();
+    for (const event of ['input', 'change', 'submit']) assert.equal(typeof element('wifi-form').events[event], 'function');
+    first.events.click.call(first); second.events.click.call(second);
     assert.equal(element('selected-ssid').value, 'Second');
     assert.equal(element('submit-btn').disabled, false);
     assert(!first.classes.has('selected')); assert(second.classes.has('selected'));
@@ -142,5 +156,15 @@ function legacySelection() {
 
 for (const kind of ['headers-hang','body-hang','network-error','http-error','bad-json','invalid-payload',
     'null-payload','failure-payload','wrong-type','scanning','complete','open-error','send-error','external-abort','late-events']) scenario(kind);
+for (const kind of ['early-input', 'editing-in-flight', 'submitted-in-flight']) scenario(kind);
 legacySelection();
-console.log('15 scan polling scenarios + ES5 syntax + legacy network selection passed');
+const html = page.slice(page.indexOf('<!DOCTYPE'), page.indexOf('<script>'));
+const connect = '<button type="submit" id="submit-btn">Connect</button>';
+assert(html.includes(connect));
+const firstForm = html.slice(0, html.indexOf(connect) + connect.length);
+assert.match(firstForm, /<form method="post" action="\/save"/);
+assert.match(firstForm, /<input name="ssid"[^>]*required/);
+assert.match(firstForm, /<input type="password" name="pass"/);
+assert(Buffer.byteLength(firstForm) <= 1460, 'basic form must fit in the first 1460 body bytes');
+assert(html.indexOf(connect) < html.indexOf('{{SSID_ITEMS}}'));
+console.log('18 scan polling scenarios, ES5 syntax, network selection and early native form passed');
