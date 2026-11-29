@@ -110,7 +110,7 @@ function scenario(kind) {
         advance(1);
     }
     assert.equal(calls, done ? 1 : 2);
-    assert.deepEqual(redirects, ['/wifi']);
+    assert.deepEqual(redirects, ['/wifi?networks=1']);
     assert.equal(maximumActive, 1, 'poll attempts must not overlap');
     assert.equal(active, 0);
     assert.equal(timers.size, 0, 'completion clears deadline and retries');

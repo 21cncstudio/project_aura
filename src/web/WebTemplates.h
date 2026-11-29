@@ -61,6 +61,25 @@ static const char kWifiListEmpty[] PROGMEM = R"HTML(
 </div>
 )HTML";
 
+static const char kWifiQuickSetupPage[] PROGMEM = R"HTML(<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aura Wi-Fi</title><link rel="icon" href="data:,">
+<style>
+:root{color-scheme:dark;font:16px system-ui,sans-serif;background:#071014;color:#f3f6f6}
+body{max-width:28rem;margin:1.5rem auto;padding:0 1rem}label,input{display:block}
+input,button{font:inherit;padding:.5rem}input{box-sizing:border-box;width:100%;margin:.25rem 0 1rem}a{color:#83e2cf}
+</style></head><body>
+<h1>WiFi Configuration</h1>
+<p><a href="/wifi?networks=1">Choose a nearby network or set up Enterprise Wi-Fi</a></p>
+<form method="post" action="/save">
+<label for="ssid">Network name (SSID)</label>
+<input id="ssid" name="ssid" required autocomplete="off" autocapitalize="none" spellcheck="false">
+<label for="pass">Password (blank for open Wi-Fi)</label>
+<input id="pass" name="pass" type="password" maxlength="63" autocomplete="current-password">
+<input name="auth_mode" type="hidden" value="personal">
+<button type="submit">Connect</button>
+</form></body></html>)HTML";
+
 static const char kWifiPageTemplate[] PROGMEM = R"HTML(
 <!DOCTYPE html>
 <html lang="en">
@@ -249,7 +268,7 @@ static const char kWifiPageTemplate[] PROGMEM = R"HTML(
                             if (!payload || payload.success !== true ||
                                 typeof payload.scan_in_progress !== 'boolean') throw new Error('Invalid scan status');
                             if (payload.scan_in_progress === false) {
-                                if (!wifiFormInUse()) window.location.replace('/wifi');
+                                if (!wifiFormInUse()) window.location.replace('/wifi?networks=1');
                                 return;
                             }
                             nextDelay = 5000;

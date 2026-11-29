@@ -448,6 +448,24 @@ static void s1_routes() {
     Reply query = one_shot("GET", "/?x=1");
     expect(query.status == 200 && body_of(query).find("WiFi Configuration") != std::string::npos,
            "AP root query routes to WiFi setup");
+    for (const char *path : {"/", "/wifi", "/?captive=1"}) {
+        const Reply home = one_shot("GET", path);
+        const std::string body = body_of(home);
+        expect(home.status == 200 && home.complete && home.headers.size() + 4 + body.size() <= 1460 &&
+               body.find("method=\"post\" action=\"/save\"") != std::string::npos &&
+               body.find("name=\"ssid\"") != std::string::npos && body.find("name=\"pass\"") != std::string::npos &&
+               body.find("href=\"/wifi?networks=1\"") != std::string::npos &&
+               body.find("</form>") != std::string::npos && body.find("</html>") != std::string::npos,
+               "normal AP entry serves a complete small form with a link to network selection");
+    }
+    const Reply networks = one_shot("GET", "/wifi?networks=1");
+    expect(networks.status == 200 && networks.complete &&
+           body_of(networks).find("setAuthMode('enterprise')") != std::string::npos,
+           "network selection still offers Enterprise settings");
+    set_mode(false);
+    expect(one_shot("GET", "/wifi").status == 404 && one_shot("GET", "/wifi?networks=1").status == 404,
+           "both setup views are restricted to AP mode");
+    set_mode(true);
     Reply icon = one_shot("GET", "/favicon.ico?x=1");
     expect(icon.status == 204 && body_of(icon).empty() && header_value(icon.headers, "Location").empty(),
            "favicon never redirects to the HTML page");
@@ -482,9 +500,9 @@ static void s2_scan_stale() {
            g_scan_commands.load(), zero, empty_list);
     expect(g_scan_commands.load() == 1 && !zero && !empty_list, "accepted scan renders progress and starts polling");
     Sleep(40);
-    Reply c = one_shot("GET", "/wifi");
-    expect(body_of(c).find("var scanInProgress = 1;") != std::string::npos,
-           "CONTROL: next plain /wifi sees scanInProgress=1");
+    Reply c = one_shot("GET", "/wifi?networks=1");
+    expect(g_scan_commands.load() == 1 && body_of(c).find("var scanInProgress = 1;") != std::string::npos,
+           "network selection sees the running scan without starting another");
     set_scan_in_progress(false);
 }
 
@@ -496,7 +514,7 @@ static void s3_early_close() {
     set_small_server_buffers();
     take_logs();
     SOCKET a = cl_connect(1024);
-    cl_send(a, get_req("GET", "/"));
+    cl_send(a, get_req("GET", "/wifi?networks=1"));
     char tmp[1000];
     ::recv(a, tmp, static_cast<int>(sizeof(tmp)), 0);
     cl_rst(a);
@@ -505,7 +523,7 @@ static void s3_early_close() {
     print_logs(l);
     expect(logs_contain(l, "HTTP interrupted"), "early RST is reported as HTTP interrupted");
     SOCKET b = cl_connect();
-    cl_send(b, get_req("GET", "/"));
+    cl_send(b, get_req("GET", "/wifi?networks=1"));
     Reply r = cl_read(b, 5000);
     ::closesocket(b);
     Sleep(30);
@@ -530,7 +548,7 @@ static void s5_double_close(bool with_other_session) {
     }
     // Stream to A blocks on a stalled peer; the victim N connects meanwhile.
     SOCKET a = cl_connect(1024);
-    cl_send(a, get_req("GET", "/"));
+    cl_send(a, get_req("GET", "/wifi?networks=1"));
     Sleep(60);
     SOCKET n = cl_connect();
     cl_send(n, get_req("GET", "/wifi?scan_status=1"));
@@ -565,7 +583,7 @@ static void s4_stall_blocks_all(bool stalled, bool idle_session = false) {
             if (it->first == 'A') { g_lab_stall_fd = it->second; break; }
         }
     }
-    cl_send(a, get_req("GET", "/"));
+    cl_send(a, get_req("GET", "/wifi?networks=1"));
     Sleep(100);
     const uint32_t t0 = millis();
     SOCKET b = cl_connect();
@@ -599,7 +617,7 @@ static void s6_alloc_failure() {
     WebTransferSnapshot before = g_stream_state.snapshot(millis());
     g_lab_alloc_fail_min = 4096;
     g_lab_alloc_failed = 0;
-    Reply r = one_shot("GET", "/");
+    Reply r = one_shot("GET", "/wifi?networks=1");
     g_lab_alloc_fail_min = 0;
     WebTransferSnapshot after = g_stream_state.snapshot(millis());
     const std::string b = body_of(r);
@@ -615,7 +633,7 @@ static void s6_alloc_failure() {
     g_lab_alloc_fail_min = 16384;
     g_lab_alloc_skip_big = 2;
     g_lab_alloc_failed = 0;
-    r = one_shot("GET", "/");
+    r = one_shot("GET", "/wifi?networks=1");
     g_lab_alloc_fail_min = 0;
     g_lab_alloc_skip_big = 0;
     const std::string t = body_of(r);
@@ -627,7 +645,7 @@ static void s6_alloc_failure() {
     print_logs(l);
     expect(r.status == 503 || (r.status == 200 && t.find("function setupNetworkItems") != std::string::npos && t.find("</html>") != std::string::npos),
            "allocation pressure must not produce a successful truncated page");
-    Reply c = one_shot("GET", "/");
+    Reply c = one_shot("GET", "/wifi?networks=1");
     expect(c.status == 200 && body_of(c).find("</html>") != std::string::npos, "CONTROL: normal render complete");
     printf("  control body bytes=%u\n", static_cast<unsigned>(body_of(c).size()));
 }

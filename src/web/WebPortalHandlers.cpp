@@ -69,6 +69,12 @@ void handleWifiRoot(WebHandlerContext &context,
         return;
     }
 
+    if (!server.hasArg("scan") && !server.hasArg("networks")) {
+        WebResponseUtils::sendNoStoreHeaders(server);
+        server.send(200, "text/html; charset=utf-8", WebTemplates::kWifiQuickSetupPage);
+        return;
+    }
+
     bool scan_requested = false;
     if (server.hasArg("scan")) {
         scan_requested = context.wifi_start_scan && context.wifi_start_scan();
