@@ -10,7 +10,13 @@
     status.className = 'scan-status';
     list.parentNode.insertBefore(status, list);
     var selected = null;
-    var submitted = false;
+    var manualEntry = document.createElement('button');
+    manualEntry.type = 'button';
+    manualEntry.className = 'manual-entry';
+    manualEntry.textContent = 'Enter network name manually';
+    manualEntry.hidden = true;
+    manual.parentNode.insertBefore(manualEntry, manual);
+    var activeRequest = null;
     var timer;
 
     function updateSelection() {
@@ -18,6 +24,8 @@
         for (var i = 0; i < rows.length; i++) {
             rows[i].setAttribute('aria-pressed', String(!!selected && rows[i].value === selected.name));
         }
+        manual.hidden = !!selected;
+        manualEntry.hidden = !selected;
         password.disabled = !!selected && selected.kind === 'Open';
         document.getElementById('key').hidden = password.disabled;
     }
@@ -30,7 +38,6 @@
         if (ssid.value !== network.name || network.kind === 'Open') password.value = '';
         selected = network;
         ssid.value = network.name;
-        manual.open = false;
         updateSelection();
     }
 
@@ -75,20 +82,24 @@
         }
         list.textContent = fragment.firstChild ? '' : 'No networks found. Try Rescan or enter a name below.';
         list.appendChild(fragment);
-        if (selected && !stillListed) { selected = null; manual.open = true; }
+        if (!stillListed) selected = null;
         updateSelection();
     }
 
+    function enableRescan() {
+        scan.textContent = 'Rescan';
+        scan.removeAttribute('aria-disabled');
+    }
+
     function load(rescan, attempt) {
-        if (submitted) return;
         if (!attempt) status.textContent = '';
         scan.textContent = 'Scanning…';
         scan.setAttribute('aria-disabled', 'true');
         var xhr = new XMLHttpRequest();
-        var finished = false;
+        activeRequest = xhr;
         function finish() {
-            if (finished || submitted) return;
-            finished = true;
+            if (activeRequest !== xhr) return;
+            activeRequest = null;
             var error = 'Scan results unavailable. Try Rescan again.';
             var retry = false;
             if (rescan) {
@@ -108,8 +119,7 @@
             }
             status.textContent = error;
             if (error && !list.querySelector('button')) list.textContent = '';
-            scan.textContent = 'Rescan';
-            scan.removeAttribute('aria-disabled');
+            enableRescan();
         }
         xhr.onload = xhr.onerror = xhr.ontimeout = finish;
         try {
@@ -119,18 +129,27 @@
         } catch (err) { finish(); }
     }
 
-    manual.addEventListener('toggle', function () {
-        if (manual.open && selected) { selected = null; updateSelection(); }
+    function clearSelection() {
+        selected = null;
+        updateSelection();
+    }
+    manualEntry.addEventListener('click', function () {
+        clearSelection();
+        ssid.focus();
     });
-    ssid.addEventListener('input', function () { selected = null; updateSelection(); });
-    ssid.addEventListener('invalid', function () { manual.open = true; });
+    ssid.addEventListener('input', clearSelection);
+    ssid.addEventListener('invalid', clearSelection);
     scan.addEventListener('click', function (event) {
         event.preventDefault();
         if (!scan.hasAttribute('aria-disabled')) load(true, 0);
     });
     document.querySelector('form').addEventListener('submit', function () {
-        submitted = true;
         clearTimeout(timer);
+        var pending = activeRequest;
+        activeRequest = null;
+        if (pending) pending.abort();
+        enableRescan();
     });
+    list.textContent = 'Looking for networks…';
     load(false, 0);
 })();

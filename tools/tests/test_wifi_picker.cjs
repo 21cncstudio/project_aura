@@ -3,6 +3,72 @@
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 const base = 'http://127.0.0.1:18080';
+async function checkFallback(browser, blockPicker) {
+    const context = await browser.newContext({javaScriptEnabled: blockPicker});
+    try {
+        const page = await context.newPage();
+        if (blockPicker) {
+            await page.route('**/wifi?picker=1', route => route.abort());
+        }
+        let saves = 0;
+        page.on('request', req => {
+            if (req.url() === base + '/save' && req.method() === 'POST') saves++;
+        });
+        await page.goto(base + '/');
+        const ssid = page.getByLabel('Network name (SSID)');
+        const connect = page.getByRole('button', {name:'Connect', exact:true});
+        await page.getByLabel('Password').fill('test-only-password');
+        assert(await ssid.isVisible());
+        await connect.click();
+        assert(await ssid.evaluate(el => document.activeElement === el && el.validity.valueMissing));
+        assert.equal(saves, 0);
+        await ssid.fill(blockPicker ? 'Lost picker' : 'Manual without JavaScript');
+        const saved = page.waitForResponse(r => r.url() === base + '/save');
+        const confirmed = page.waitForResponse(r => r.url() === base + '/wifi/confirm');
+        await connect.click();
+        assert.equal((await saved).status(), 200);
+        assert.equal(saves, 1);
+        if (!blockPicker) await page.getByRole('button', {name:'Connect to Wi-Fi'}).click();
+        assert.equal((await confirmed).status(), 200);
+    } finally { await context.close(); }
+}
+
+async function checkStoppedSave(browser) {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(9000);
+    try {
+        await page.goto(base + '/wifi');
+        await page.getByRole('button', {name:/Home & Studio/}).click();
+        const password = page.getByLabel('Password', {exact:true});
+        await password.fill('test-only-password');
+        const scanPath = '**/wifi?choices=1&scan=1';
+        const scanStarted = page.waitForRequest(scanPath);
+        await page.route(scanPath, () => {}, {times:1});
+        await page.getByRole('link', {name:'Rescan'}).click();
+        await scanStarted;
+        const scanAborted = page.waitForEvent('requestfailed', {
+            predicate: req => req.url().endsWith('/wifi?choices=1&scan=1')
+        });
+        const saveStarted = page.waitForRequest('**/save');
+        await page.route('**/save', () => {}, {times:1});
+        await page.getByRole('button', {name:'Connect', exact:true}).click({noWaitAfter:true});
+        await saveStarted;
+        await scanAborted;
+        const session = await page.context().newCDPSession(page);
+        await session.send('Page.stopLoading');
+        const nextScan = page.waitForRequest(scanPath);
+        await page.route(scanPath, route => route.fulfill({status:503}), {times:1});
+        await page.getByRole('link', {name:'Rescan'}).click();
+        await nextScan;
+        await page.getByRole('status').filter({hasText:/Could not start a scan/}).waitFor();
+        assert.equal(await page.getByLabel('Network name (SSID)').inputValue(), 'Home & Studio');
+        assert.equal(await password.inputValue(), 'test-only-password');
+        const retry = page.waitForResponse(r => r.url() === base + '/save');
+        await page.getByRole('button', {name:'Connect', exact:true}).click();
+        assert.equal((await retry).status(), 200);
+    } finally { await page.close(); }
+}
+
 async function run() {
     const browser = await chromium.launch({executablePath: process.env.CHROME_PATH || undefined});
     try {
@@ -16,7 +82,7 @@ async function run() {
         const field = page.getByLabel('Network name (SSID)', {exact:true});
         await network('Home & Studio').click();
         assert.equal(await field.inputValue(), 'Home & Studio');
-        assert.equal(await page.locator('details').getAttribute('open'), null);
+        assert(await field.isHidden());
         await network('Guest').click();
         assert.equal(await field.inputValue(), 'Guest');
         assert(await page.getByLabel('Password', {exact:true}).isDisabled());
@@ -67,7 +133,8 @@ async function run() {
             }
         });
         await page.getByRole('link',{name:'Rescan'}).click();
-        await page.getByText('Enter network name manually').click();
+        await page.getByRole('button', {name:'Enter network name manually'}).click();
+        assert(await field.evaluate(el => document.activeElement === el));
         await field.fill('Typing while scanning');
         finishScan();
         const specialButton=page.getByRole('button',{name:/Дом/});
@@ -84,17 +151,10 @@ async function run() {
         await page.getByRole('button',{name:'Connect',exact:true}).click();
         assert.equal((await saved).status(),200);
         assert.equal((await confirmed).status(),200);
-        const fallback = await browser.newContext({javaScriptEnabled:false});
-        const plain = await fallback.newPage();
-        await plain.goto(base + '/');
-        await plain.getByText('Enter network name manually').click();
-        await plain.getByLabel('Network name (SSID)').fill('Hidden test');
-        await plain.getByLabel('Password').fill('test-only-password');
-        const manualSave=plain.waitForResponse(r=>r.url()===base+'/save');
-        await plain.getByRole('button',{name:'Connect',exact:true}).click();
-        assert.equal((await manualSave).status(),200);
-        await plain.getByRole('button',{name:'Connect to Wi-Fi'}).waitFor();
-        console.log('PASS: selection, open network, Enterprise, rescan while editing, literal SSID, Save and manual setup without JS. HTML bytes: '+bytes);
+        await checkFallback(browser, false);
+        await checkFallback(browser, true);
+        await checkStoppedSave(browser);
+        console.log('PASS: selection, open and Enterprise, rescan, literal SSID, Save and confirm without JS or picker, Stop and retry. HTML bytes: '+bytes);
     } finally { await browser.close(); }
 }
 run().catch(err=>{console.error(err);process.exitCode=1;});

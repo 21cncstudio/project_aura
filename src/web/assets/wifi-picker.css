@@ -3,8 +3,8 @@ body{margin:clamp(20px,6vh,56px) auto}
 h1{margin:0 0 1.4rem;font-size:2rem;letter-spacing:-.035em;font-weight:650}
 h2{font-size:1rem;margin:0;font-weight:600}
 header{display:flex;align-items:center;justify-content:space-between;margin-bottom:.4rem}
-button,summary,a{cursor:pointer}
-button:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #85e1d2;outline-offset:2px}
+button,a{cursor:pointer}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #85e1d2;outline-offset:2px}
 #scan{background:none;border:0;padding:.5rem .1rem .5rem .65rem;color:#85e1d2;font-size:.88rem;text-decoration:underline}
 #scan[aria-disabled="true"]{color:#b4bfc0}
 .scan-status{margin:.25rem 0 .6rem;color:#f2c58f;font-size:.9rem}
@@ -26,9 +26,9 @@ button:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible{o
 .signal i:nth-child(3){height:10px}
 .signal i:nth-child(4){height:13px}
 .signal i.off{background:#3b5054}
-details{margin:.8rem 0 1.4rem}
-summary,main>a{font-size:.89rem;color:#84dfd1}
-details[open] summary{margin-bottom:.7rem}
+#manual,.manual-entry{margin:.8rem 0 1.4rem}
+.manual-entry,main>a{font-size:.89rem;color:#84dfd1}
+.manual-entry{background:none;border:0;padding:0;text-decoration:underline}
 label{display:block;font-size:.91rem;margin-bottom:.35rem}
 input{height:44px;background:#142025;border:1px solid #475e63;border-radius:.45rem;color:inherit}
 #connect{border:0;border-radius:.46rem;background:#90e1d5;color:#0a2523;font-weight:650;padding:.6rem 1.3rem;min-height:43px;margin:1rem 0 .8rem}

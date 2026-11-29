@@ -67,8 +67,8 @@ static const char kWifiQuickSetupPage[] PROGMEM = R"HTML(<!doctype html>
 <style>:root{color-scheme:dark;font:16px system-ui;background:#0b1418;color:#edf3f5}body{max-width:27rem;margin:2rem auto;padding:0 1rem}input,button{font:inherit}input{box-sizing:border-box;width:100%;padding:.65rem}a{color:#84dfd1}[hidden]{display:none!important}</style>
 <main><h1>Wi-Fi setup</h1><form method="post" action="/save">
 <header><h2>Nearby networks</h2><a id="scan" href="/wifi?scan=1">Rescan</a></header>
-<div id="list" role="group" aria-label="Nearby networks">Looking for networks…</div>
-<details id="manual"><summary>Enter network name manually</summary><label for="ssid">Network name (SSID)</label><input id="ssid" name="ssid" required autocomplete="off" autocapitalize="none" spellcheck="false"></details>
+<div id="list" role="group" aria-label="Nearby networks">Use Rescan to browse networks.</div>
+<div id="manual"><label for="ssid">Network name (SSID)</label><input id="ssid" name="ssid" required autocomplete="off" autocapitalize="none" spellcheck="false"></div>
 <div id="key"><label for="pass">Password</label><input type="password" id="pass" name="pass" maxlength="63" autocomplete="current-password"></div>
 <button id="connect">Connect</button></form>
 <a href="/wifi?networks=1#enterprise">Enterprise Wi-Fi</a></main>
