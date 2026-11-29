@@ -47,6 +47,7 @@ $isSevenInch = $contract.HardwareTarget -eq "aura-aq-7-v1"
 $sevenInchArtifacts = @{
   "1.2.1" = @("bb0280c2cd13a71dea5e8d985707799ab02c563d", "6d40b3b09665b76f9d1c6cbdd1df7539516e761191ed71d4619f89642104dbd1", 3408160)
   "1.2.1-r3" = @("c5a142a82a319776655398302a1ea6211a9b975d", "16df260bacffaec48db57baf773bf68e419dc6ac2d10a9b60813d04dfe801c50", 3409776)
+  "1.2.1-r4" = @("5a057f5f8e850509a3d940f3d46e9b7cf276ec45", "e9ea1f6eae7ba843e3212ec6eeb72dddb1f2c7934ef7d4c4adef8a3ef8205101", 3398416)
 }
 if ($isSevenInch -and !$sevenInchArtifacts.ContainsKey($Version)) {
   throw "No qualified 7-inch GitHub OTA for version $Version."
