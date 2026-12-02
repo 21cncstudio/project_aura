@@ -44,6 +44,7 @@ void fillJson(ArduinoJson::JsonObject root,
 
     ArduinoJson::JsonObject display = root["display"].to<ArduinoJson::JsonObject>();
     display["available"] = payload.display.available;
+    display["pclk_drive"] = payload.display.pclk_drive;
     if (payload.display.available) {
         display["sample_ms"] = payload.display.sample_ms;
         display["timer_handler_count"] = payload.display.timer_handler_count;

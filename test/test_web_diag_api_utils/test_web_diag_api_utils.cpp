@@ -519,10 +519,24 @@ void test_failure_report_preserves_evidence_and_distinguishes_unknown_values() {
     TEST_ASSERT_EQUAL_STRING("curl/8", item["user_agent"].as<const char *>());
 }
 
+void test_web_diag_api_utils_serializes_pclk_drive_as_a_signed_integer() {
+    WebDiagApiUtils::Payload payload{};
+    for (int drive : {-1, 0, 1, 2, 3}) {
+        payload.display.available = drive >= 0;
+        payload.display.pclk_drive = drive;
+        ArduinoJson::JsonDocument doc;
+        WebDiagApiUtils::fillJson(doc.to<ArduinoJson::JsonObject>(), payload, nullptr, 0, 0);
+        const auto value = doc["display"]["pclk_drive"];
+        TEST_ASSERT_TRUE(value.is<int>());
+        TEST_ASSERT_EQUAL_INT(drive, value.as<int>());
+    }
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_failure_report_preserves_evidence_and_distinguishes_unknown_values);
     RUN_TEST(test_web_diag_api_utils_access_allowed_accepts_ap_or_sta_connectivity);
+    RUN_TEST(test_web_diag_api_utils_serializes_pclk_drive_as_a_signed_integer);
     RUN_TEST(test_web_diag_api_utils_names_refresh_callback_and_rotation_ownership);
     RUN_TEST(test_web_diag_api_utils_serializes_touch_polling_diagnostics);
     RUN_TEST(test_web_diag_api_utils_describes_shared_bus_without_replacing_boot_sample);

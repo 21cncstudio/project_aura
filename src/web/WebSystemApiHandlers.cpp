@@ -114,6 +114,7 @@ void handleDiagData(WebHandlerContext &context,
     payload.sensor_i2c_shared_with_panel = !Config::SENSOR_I2C_SEPARATE;
     lvgl_port_diagnostics_t display{};
     payload.display.available = lvgl_port_get_diagnostics(&display);
+    payload.display.pclk_drive = BoardInit::readPclkDrive();
     if (payload.display.available) {
         payload.display.sample_ms = display.sample_ms;
         payload.display.timer_handler_count = display.timer_handler_count;

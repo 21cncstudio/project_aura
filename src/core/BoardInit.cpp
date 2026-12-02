@@ -7,6 +7,7 @@
 #include <atomic>
 #include <new>
 
+#include <driver/gpio.h>
 #include <esp_display_panel.hpp>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -18,6 +19,8 @@
 #include "core/BootState.h"
 #include "core/Ch422gReadyProbe.h"
 #include "core/Logger.h"
+#include "display/PclkDrivePolicy.h"
+#include "esp_panel_board_custom_conf.h"
 #include "lvgl_v8_port.h"
 
 namespace BoardInit {
@@ -25,6 +28,27 @@ namespace {
 
 using esp_panel::board::Board;
 using esp_panel::drivers::BusRGB;
+
+constexpr auto kPclkPin = static_cast<gpio_num_t>(ESP_PANEL_BOARD_LCD_RGB_IO_PCLK);
+static_assert(static_cast<int>(GPIO_DRIVE_CAP_0) == 0);
+
+void applyPclkDrive(int requested) {
+    const esp_err_t set_rc = gpio_set_drive_capability(
+        kPclkPin, static_cast<gpio_drive_cap_t>(requested));
+    const auto elapsed_ms = static_cast<unsigned long>(millis());
+    gpio_drive_cap_t drive = GPIO_DRIVE_CAP_0;
+    const esp_err_t get_rc = gpio_get_drive_capability(kPclkPin, &drive);
+    const int observed = get_rc == ESP_OK ? static_cast<int>(drive) : -1;
+    constexpr char message[] =
+        "PCLK drive gpio=%d requested=%d read=%d set_rc=%d get_rc=%d ms=%lu";
+    if (set_rc == ESP_OK && get_rc == ESP_OK && observed == requested) {
+        LOGI("PclkDrive", message, static_cast<int>(kPclkPin), requested, observed,
+             static_cast<int>(set_rc), static_cast<int>(get_rc), elapsed_ms);
+    } else {
+        LOGE("PclkDrive", message, static_cast<int>(kPclkPin), requested, observed,
+             static_cast<int>(set_rc), static_cast<int>(get_rc), elapsed_ms);
+    }
+}
 
 constexpr uint32_t kBeginTimeoutMs = 10000;
 // Optional diagnostic preflight retained for controlled experiments. Normal
@@ -75,7 +99,9 @@ void boardBeginTask(void *argument) {
     LOGI("Main", "[Core %d] Starting board->begin()...", xPortGetCoreID());
     const bool success = context->board != nullptr && context->board->begin();
     context->success.store(success, std::memory_order_relaxed);
-    if (!success) {
+    if (success) {
+        PclkDrivePolicy::applyAtBoot(applyPclkDrive);
+    } else {
         LOGE("Main", "Board begin failed at stage=%s", stageText(static_cast<Stage>(g_stage.load())));
     }
 
@@ -285,6 +311,13 @@ Ch422gReadyProbe::Result probeExpanderAfterVendorFailure() {
 }
 
 } // namespace
+
+int readPclkDrive() {
+    gpio_drive_cap_t drive = GPIO_DRIVE_CAP_0;
+    return gpio_get_drive_capability(kPclkPin, &drive) == ESP_OK
+               ? static_cast<int>(drive)
+               : -1;
+}
 
 void noteStage(Stage stage) {
     g_stage.store(static_cast<uint8_t>(stage), std::memory_order_release);

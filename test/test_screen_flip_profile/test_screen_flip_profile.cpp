@@ -2,6 +2,7 @@
 
 #include "config/AppConfig.h"
 #include "core/ScreenRotationRestartPolicy.h"
+#include "display/PclkDrivePolicy.h"
 
 void setUp() {}
 void tearDown() {}
@@ -68,8 +69,25 @@ void test_failed_rotation_save_restores_state_and_allows_retry() {
     }
 }
 
+void test_pclk_drive_boot_call_matches_hardware_profile() {
+    unsigned calls = 0;
+    int drive = -1;
+    PclkDrivePolicy::applyAtBoot([&](int requested) {
+        ++calls;
+        drive = requested;
+    });
+
+#if AURA_HARDWARE_PROFILE_7
+    TEST_ASSERT_EQUAL_UINT(0, calls);
+#else
+    TEST_ASSERT_EQUAL_UINT(1, calls);
+    TEST_ASSERT_EQUAL_INT(0, drive);
+#endif
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_pclk_drive_boot_call_matches_hardware_profile);
     RUN_TEST(test_clean_config_uses_profile_rotation_default);
     RUN_TEST(test_missing_value_uses_profile_default);
     RUN_TEST(test_persisted_value_overrides_profile_default_in_both_directions);

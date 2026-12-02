@@ -54,6 +54,7 @@ struct TouchPollingPayload {
 // firmware so a bounce-buffer completion is never presented as physical VSYNC.
 struct DisplayPayload {
     bool available = false;
+    int pclk_drive = -1;
     uint32_t sample_ms = 0;
     uint32_t timer_handler_count = 0;
     uint32_t timer_handler_age_ms = UINT32_MAX;
