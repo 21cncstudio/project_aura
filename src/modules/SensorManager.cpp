@@ -1459,7 +1459,7 @@ bool SensorManager::resetVocState(StorageManager &storage,
     if (!initialized_) {
         return false;
     }
-    SharedI2cLease shared_i2c(*this, sen6x_.isSen69c() ? COMMAND_ACQUIRE_TIMEOUT_MS : 0U);
+    SharedI2cLease shared_i2c(*this, COMMAND_ACQUIRE_TIMEOUT_MS);
     if (!shared_i2c) {
         return false;
     }
@@ -1472,9 +1472,12 @@ bool SensorManager::resetVocState(StorageManager &storage,
             return false;
         }
         sen6x_.clearVocState(storage);
-    } else if (!sen6x_.requestSen66VocReset(storage)) {
+        sen66_probe_.reset(millis() + retry_delay_ms);
+        return true;
+    }
+    if (!sen6x_.requestSen66VocReset(storage)) {
         return false;
     }
-    sen66_probe_.reset(millis() + retry_delay_ms);
+    sen66_probe_.reset(millis());
     return true;
 }

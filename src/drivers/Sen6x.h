@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include <atomic>
 #include "drivers/Sen66.h"
 #include "drivers/Sen69c.h"
 
@@ -51,8 +50,7 @@ private:
     };
     Sen66 sen66_;
     Sen69c sen69c_;
-    // The VOC control selects its lease timeout before acquiring the lease.
-    std::atomic<Model> model_{Model::None};
+    Model model_ = Model::None;
     Phase phase_ = Phase::Idle;
     uint32_t due_ms_ = 0;
     bool asc_ = true;
