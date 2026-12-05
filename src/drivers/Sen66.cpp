@@ -259,6 +259,7 @@ bool Sen66::deviceReset() {
     ok_ = false;
     measuring_ = false;
     measure_start_ms_ = -1;
+    last_pressure_ms_ = 0;
     last_voc_state_save_ms_ = 0;
     temp_offset_hw_active_ = false;
     temp_offset_hw_value_ = 0.0f;
@@ -806,6 +807,7 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
             measuring_ = false;
             measurement_state_unknown_ = false;
             measure_start_ms_ = -1;
+            last_pressure_ms_ = 0;
             last_voc_state_save_ms_ = 0;
             temp_offset_hw_active_ = false;
             temp_offset_hw_value_ = 0.0f;

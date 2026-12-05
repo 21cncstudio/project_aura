@@ -1166,8 +1166,50 @@ void test_sen6x_uses_asc_selected_before_start() {
     }
 }
 
+namespace {
+void checkPressureAfterDeviceReset(bool cooperative) {
+    I2cMock::setDevicePresent(addr, true);
+    setMillis(100);
+    RealSen66 sensor;
+    sensor.begin();
+    TEST_ASSERT_TRUE(sensor.start(true));
+    sensor.updatePressure(968);
+    TEST_ASSERT_EQUAL_UINT32(1, commandCount(Config::SEN66_CMD_AMBIENT_PRESSURE));
+    if (cooperative) {
+        StorageManager storage;
+        sensor.requestVocReset(storage);
+        sensor.beginLateStart(true);
+        for (unsigned i = 0; i < 300 && sensor.isBusy(); ++i) {
+            sensor.pollLateStart(millis());
+            advanceMillis(20);
+        }
+        TEST_ASSERT_TRUE(sensor.isOk());
+    } else {
+        TEST_ASSERT_TRUE(sensor.stop());
+        TEST_ASSERT_TRUE(sensor.deviceReset());
+        TEST_ASSERT_TRUE(sensor.start(true));
+    }
+    TEST_ASSERT_EQUAL_UINT32(1, commandCount(Config::SEN66_CMD_DEVICE_RESET));
+    TEST_ASSERT_EQUAL_UINT32(1, commandCount(Config::SEN66_CMD_AMBIENT_PRESSURE));
+    sensor.updatePressure(969);
+    TEST_ASSERT_EQUAL_UINT32(2, commandCount(Config::SEN66_CMD_AMBIENT_PRESSURE));
+    sensor.updatePressure(970);
+    TEST_ASSERT_EQUAL_UINT32(2, commandCount(Config::SEN66_CMD_AMBIENT_PRESSURE));
+}
+} // namespace
+
+void test_sen66_resends_pressure_after_cooperative_device_reset() {
+    checkPressureAfterDeviceReset(true);
+}
+
+void test_sen66_resends_pressure_after_direct_device_reset() {
+    checkPressureAfterDeviceReset(false);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_sen66_resends_pressure_after_cooperative_device_reset);
+    RUN_TEST(test_sen66_resends_pressure_after_direct_device_reset);
     RUN_TEST(test_sen66_applies_asc_turned_off_during_voc_reset);
     RUN_TEST(test_sen66_applies_asc_turned_on_during_voc_reset);
     RUN_TEST(test_sen66_uses_latest_of_two_asc_updates_before_start);
