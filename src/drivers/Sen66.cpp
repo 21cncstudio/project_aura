@@ -1094,12 +1094,6 @@ bool Sen66::calibrateFRC(uint16_t ref_ppm, bool has_pressure, float pressure_hpa
         return false;
     }
     busy_ = true;
-    if (!stop()) {
-        LOGW("SEN66", "stop failed for FRC");
-        busy_ = false;
-        return false;
-    }
-
     if (has_pressure && std::isfinite(pressure_hpa)) {
         uint16_t hpa = static_cast<uint16_t>(lroundf(pressure_hpa));
         if (hpa < Config::SEN66_PRESSURE_MIN_HPA) {
@@ -1109,7 +1103,14 @@ bool Sen66::calibrateFRC(uint16_t ref_ppm, bool has_pressure, float pressure_hpa
         }
         if (!setAmbientPressure(hpa)) {
             LOGW("SEN66", "ambient pressure set failed");
+            busy_ = false;
+            return false;
         }
+    }
+    if (!stop()) {
+        LOGW("SEN66", "stop failed for FRC");
+        busy_ = false;
+        return false;
     }
 
     const bool frc_ok = performFrc(ref_ppm, correction);

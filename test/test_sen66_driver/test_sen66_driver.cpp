@@ -1206,8 +1206,33 @@ void test_sen66_resends_pressure_after_direct_device_reset() {
     checkPressureAfterDeviceReset(false);
 }
 
+void test_sen66_frc_pressure_failure_keeps_measurement_running() {
+    ManagerRig rig;
+    rig.boot();
+    advanceMillis(180000);
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_AMBIENT_PRESSURE, true);
+    uint16_t correction = 0;
+    TEST_ASSERT_FALSE(rig.manager.calibrateFrc(420, true, 968, correction));
+    TEST_ASSERT_EQUAL_UINT32(1, commandCount(Config::SEN66_CMD_AMBIENT_PRESSURE));
+    TEST_ASSERT_EQUAL_UINT32(0, commandCount(Config::SEN66_CMD_STOP));
+    TEST_ASSERT_EQUAL_UINT32(0, commandCount(Config::SEN66_CMD_FRC));
+    TEST_ASSERT_TRUE(rig.manager.isOk());
+    rig.data = {};
+    rig.run(2000);
+    TEST_ASSERT_EQUAL_UINT32(1, commandCount(Config::SEN66_CMD_START));
+    TEST_ASSERT_TRUE(rig.data.co2_valid);
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_AMBIENT_PRESSURE, false);
+    const auto next_write = I2cMock::sen6xWrites().size();
+    TEST_ASSERT_TRUE(rig.manager.calibrateFrc(420, true, 968, correction));
+    const auto &writes = I2cMock::sen6xWrites();
+    TEST_ASSERT_EQUAL_HEX16(Config::SEN66_CMD_AMBIENT_PRESSURE, writes[next_write].command);
+    TEST_ASSERT_EQUAL_HEX16(Config::SEN66_CMD_STOP, writes[next_write + 1].command);
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT64(20, writes[next_write + 1].at_ms - writes[next_write].at_ms);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_sen66_frc_pressure_failure_keeps_measurement_running);
     RUN_TEST(test_sen66_resends_pressure_after_cooperative_device_reset);
     RUN_TEST(test_sen66_resends_pressure_after_direct_device_reset);
     RUN_TEST(test_sen66_applies_asc_turned_off_during_voc_reset);
