@@ -654,8 +654,46 @@ void test_sen69c_humidity_offset_preserves_validity_only_for_in_range_raw_values
     TEST_ASSERT_FALSE(data.hum_valid);
 }
 
+void test_sen69c_starts_when_saved_voc_restore_is_rejected() {
+    identity();
+    word(0x6711, 1);
+    StorageManager storage;
+    Sen69c::VocRecord record;
+    strcpy(record.serial, "ABCD");
+    memset(record.state, 0x5A, sizeof(record.state));
+    TEST_ASSERT_TRUE(storage.saveBlobAtomic(StorageManager::kSen69cVocStatePath, &record, sizeof(record)));
+    I2cMock::setCommandFailure(0x6B, 0x6181, true);
+
+    RealSen6x sensor;
+    sensor.begin();
+    sensor.loadVocState(storage);
+    TEST_ASSERT_EQUAL(int(CooperativeStart::Result::Success), int(runProbe(sensor)));
+    TEST_ASSERT_TRUE(sensor.isOk());
+    TEST_ASSERT_EQUAL_UINT32(1, I2cMock::sensorCommandCount(0x6B, 0x6181));
+    const auto &writes = I2cMock::sen6xWrites();
+    for (size_t i = 0; i + 1 < writes.size(); ++i) {
+        if (writes[i].command == 0x6181) {
+            TEST_ASSERT_GREATER_OR_EQUAL_UINT64(20, writes[i + 1].at_ms - writes[i].at_ms);
+        }
+    }
+    frame();
+    advanceMillis(25000);
+    SensorData data{};
+    for (unsigned i = 0; i < 10; ++i) {
+        bool changed;
+        sensor.poll(data, changed);
+        advanceMillis(20);
+    }
+    TEST_ASSERT_TRUE(data.co2_valid);
+    TEST_ASSERT_TRUE(data.voc_valid);
+    Sen69c::VocRecord saved{};
+    TEST_ASSERT_TRUE(storage.loadBlob(StorageManager::kSen69cVocStatePath, &saved, sizeof(saved)));
+    TEST_ASSERT_EQUAL_MEMORY(&record, &saved, sizeof(record));
+}
+
 int main(int,char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_sen69c_starts_when_saved_voc_restore_is_rejected);
     RUN_TEST(test_offsets_changed_during_start_apply_before_first_sample);
     RUN_TEST(test_sen66_offsets_changed_during_start_are_replayed);
     RUN_TEST(test_healthy_pm05_remains_valid_between_poll_stages);

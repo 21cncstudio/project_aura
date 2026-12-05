@@ -148,7 +148,7 @@ CooperativeStart::Result Sen69c::pollLateStart(uint32_t now) {
     case StartPhase::Voc:
         if (voc_valid_) {
             for (size_t i=0; i<4; ++i) words[i] = (uint16_t(voc_.state[2*i])<<8) | voc_.state[2*i+1];
-            if (!write(Voc, words, 4)) return finishStart(false);
+            if (!write(Voc, words, 4)) LOGW("SEN69C", "VOC state restore failed");
         }
         due_ms_ = millis() + CommandMs; start_phase_ = StartPhase::AscRead;
         break;
