@@ -6,6 +6,7 @@
 #include "core/BootState.h"
 #include "core/Logger.h"
 #include "modules/StorageManager.h"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -302,8 +303,11 @@ void Sen69c::decodeValues(const uint16_t *w, SensorData &d) {
     d.pm4_valid = pm_ok && w[2] != 0xFFFF; d.pm4 = d.pm4_valid ? w[2]/10.0f : 0;
     d.pm10_valid = pm_ok && w[3] != 0xFFFF; d.pm10 = d.pm10_valid ? w[3]/10.0f : 0;
     d.pm_valid = d.pm1_valid || d.pm25_valid || d.pm4_valid || d.pm10_valid;
-    d.hum_valid = air_ok && !(status_ & (RhtError|Co2Error)) && w[4] != 0x7FFF;
-    d.humidity = d.hum_valid ? int16_t(w[4])/100.0f + humidity_offset_ : 0;
+    const int16_t rh_raw = static_cast<int16_t>(w[4]);
+    const float humidity = rh_raw / 100.0f + humidity_offset_;
+    d.hum_valid = air_ok && !(status_ & (RhtError|Co2Error)) &&
+                  rh_raw >= 0 && rh_raw <= 10000 && std::isfinite(humidity);
+    d.humidity = d.hum_valid ? std::clamp(humidity, 0.0f, 100.0f) : 0.0f;
     d.temp_valid = air_ok && !(status_ & (RhtError|Co2Error)) && w[5] != 0x7FFF;
     d.temperature = d.temp_valid ? int16_t(w[5])/200.0f + temp_offset_ - Config::BASE_TEMP_OFFSET -
                                     (temperature_applied_ ? applied_offset_ : 0) : 0;

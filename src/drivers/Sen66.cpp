@@ -6,6 +6,7 @@
 
 #include "Sen66.h"
 #include "core/MonotonicClock.h"
+#include <algorithm>
 #include <cmath>
 #include <string.h>
 #include "core/BootState.h"
@@ -368,16 +369,9 @@ bool Sen66::readValues(SensorData &out) {
 
     out.pm_valid = out.pm1_valid || out.pm25_valid || out.pm4_valid || out.pm10_valid;
 
-    out.hum_valid = (rh_raw != 0x7FFF);
-    if (out.hum_valid) {
-        out.humidity = (rh_raw / 100.0f) + hum_offset_;
-        if (!std::isfinite(out.humidity)) {
-            out.hum_valid = false;
-            out.humidity = 0.0f;
-        }
-    } else {
-        out.humidity = 0.0f;
-    }
+    const float humidity = rh_raw / 100.0f + hum_offset_;
+    out.hum_valid = rh_raw >= 0 && rh_raw <= 10000 && std::isfinite(humidity);
+    out.humidity = out.hum_valid ? std::clamp(humidity, 0.0f, 100.0f) : 0.0f;
 
     out.temp_valid = (t_raw != 0x7FFF);
     if (out.temp_valid) {

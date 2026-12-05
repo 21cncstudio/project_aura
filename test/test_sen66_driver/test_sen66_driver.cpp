@@ -651,6 +651,33 @@ void test_sen66_busy_timing_during_start_poll_and_live_controls() {
     TEST_ASSERT_TRUE(reset_ok);
 }
 
+void test_sen66_humidity_offset_preserves_validity_only_for_in_range_raw_values() {
+    ManagerRig rig;
+    rig.boot(10);
+    setMeasurements(9500);
+    rig.run(2000);
+    TEST_ASSERT_TRUE_MESSAGE(rig.data.hum_valid, "95% RH plus 10% must stay valid");
+    TEST_ASSERT_EQUAL_FLOAT(100, rig.data.humidity);
+
+    rig.manager.setOffsets(0, -10);
+    setMeasurements(300);
+    rig.run(2000);
+    TEST_ASSERT_TRUE(rig.data.hum_valid);
+    TEST_ASSERT_EQUAL_FLOAT(0, rig.data.humidity);
+
+    for (uint16_t invalid : {0x7FFF, 10500, 0xFFFF}) {
+        rig.manager.setOffsets(0, invalid == 10500 ? -10 : 10);
+        setMeasurements(invalid);
+        rig.run(2000);
+        TEST_ASSERT_FALSE(rig.data.hum_valid);
+    }
+
+    rig.manager.setOffsets(0, NAN);
+    setMeasurements(5000);
+    rig.run(2000);
+    TEST_ASSERT_FALSE(rig.data.hum_valid);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_sen66_gas_warmup_expires_once_across_millis_wrap);
@@ -672,6 +699,7 @@ int main(int, char **) {
     RUN_TEST(test_sen66_recovery_retries_when_asc_cannot_be_verified);
     RUN_TEST(test_sen66_frc_requires_three_minutes_since_each_start_across_wrap);
     RUN_TEST(test_sen66_busy_timing_during_start_poll_and_live_controls);
+    RUN_TEST(test_sen66_humidity_offset_preserves_validity_only_for_in_range_raw_values);
     return UNITY_END();
 }
 

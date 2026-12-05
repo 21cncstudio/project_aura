@@ -54,8 +54,8 @@ void start(Sen69c &sensor) {
     }
     TEST_ASSERT_TRUE(sensor.isOk());
 }
-void frame(uint16_t hcho=432,uint16_t co2=987,bool corrupt=false) {
-    const uint16_t values[] = {12,34,56,78,4567,5000,1230,40,hcho,co2};
+void frame(uint16_t hcho=432,uint16_t co2=987,bool corrupt=false,uint16_t humidity=4567) {
+    const uint16_t values[] = {12,34,56,78,humidity,5000,1230,40,hcho,co2};
     const uint16_t status[] = {0,0};
     const uint16_t number[] = {123,234,345,456,567};
     response(0x04B5,values,10,corrupt); response(0xD206,status,2);
@@ -630,6 +630,30 @@ void test_sen69c_busy_timing_at_start_and_during_one_minute_of_polling() {
     TEST_ASSERT_TRUE(data.co2_valid);
 }
 
+void test_sen69c_humidity_offset_preserves_validity_only_for_in_range_raw_values() {
+    Sen69c sensor;
+    start(sensor);
+    SensorData data{};
+    auto sample = [&](float offset, uint16_t humidity) {
+        sensor.setOffsets(0, offset);
+        frame(432, 987, false, humidity);
+        advanceMillis(1000);
+        pollFrame(sensor, data);
+    };
+    sample(10, 9500);
+    TEST_ASSERT_TRUE(data.hum_valid);
+    TEST_ASSERT_EQUAL_FLOAT(100, data.humidity);
+    sample(-10, 300);
+    TEST_ASSERT_TRUE(data.hum_valid);
+    TEST_ASSERT_EQUAL_FLOAT(0, data.humidity);
+    sample(10, 0x7FFF);
+    TEST_ASSERT_FALSE(data.hum_valid);
+    sample(-10, 10500);
+    TEST_ASSERT_FALSE(data.hum_valid);
+    sample(10, 0xFFFF);
+    TEST_ASSERT_FALSE(data.hum_valid);
+}
+
 int main(int,char**) {
     UNITY_BEGIN();
     RUN_TEST(test_offsets_changed_during_start_apply_before_first_sample);
@@ -674,5 +698,6 @@ int main(int,char**) {
     RUN_TEST(test_sen69c_frc_pressure_waits_for_every_pending_poll_command);
     RUN_TEST(test_sen69c_voc_reset_waits_for_every_pending_poll_command);
     RUN_TEST(test_sen69c_busy_timing_at_start_and_during_one_minute_of_polling);
+    RUN_TEST(test_sen69c_humidity_offset_preserves_validity_only_for_in_range_raw_values);
     return UNITY_END();
 }
