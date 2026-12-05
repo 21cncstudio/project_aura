@@ -765,7 +765,7 @@ void UiController::on_confirm_ok_event(lv_event_t *e) {
         currentData.voc_valid = false;
         currentData.nox_valid = false;
         data_dirty = true;
-        LOGI("UI", "SEN6x device reset done");
+        LOGI("UI", "SEN6x VOC reset accepted");
     } else if (action == CONFIRM_RESTART) {
         LOGW("UI", "restart requested");
         WebHandlersRequestRestart();

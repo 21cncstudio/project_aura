@@ -761,6 +761,14 @@ SensorManager::PollResult SensorManager::poll(SensorData &data,
     if (!shared_i2c) {
         return result;
     }
+    if (sen6x_.sen66VocResetPending() &&
+        (data.voc_valid || data.nox_valid || data.voc_index != 0 || data.nox_index != 0)) {
+        data.voc_valid = false;
+        data.nox_valid = false;
+        data.voc_index = 0;
+        data.nox_index = 0;
+        result.data_changed = true;
+    }
     const uint32_t probe_now = millis();
 
     const LateProbeKind late_probe_at_entry = late_probe_kind_;
@@ -1451,15 +1459,22 @@ bool SensorManager::resetVocState(StorageManager &storage,
     if (!initialized_) {
         return false;
     }
-    SharedI2cLease shared_i2c(*this, COMMAND_ACQUIRE_TIMEOUT_MS);
-    if (!shared_i2c || !sen6x_.isOk()) {
+    SharedI2cLease shared_i2c(*this, sen6x_.isSen69c() ? COMMAND_ACQUIRE_TIMEOUT_MS : 0U);
+    if (!shared_i2c) {
         return false;
     }
-    if (!sen6x_.deviceReset()) {
-        recoverMainAfterControlFailure(false);
+    if (sen6x_.isSen69c()) {
+        if (!sen6x_.isOk()) {
+            return false;
+        }
+        if (!sen6x_.deviceReset()) {
+            recoverMainAfterControlFailure(false);
+            return false;
+        }
+        sen6x_.clearVocState(storage);
+    } else if (!sen6x_.requestSen66VocReset(storage)) {
         return false;
     }
-    sen6x_.clearVocState(storage);
     sen66_probe_.reset(millis() + retry_delay_ms);
     return true;
 }

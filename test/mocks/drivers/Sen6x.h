@@ -29,6 +29,12 @@ public:
     bool sen66NeedsControlRecovery() const {
         return model() == Model::Sen66 && controlStartFailure() && !isOk();
     }
+    bool requestSen66VocReset(StorageManager &storage) {
+        if (model() != Model::Sen66 || !isOk() || isBusy()) return false;
+        requestVocReset(storage);
+        return true;
+    }
+    bool sen66VocResetPending() const { return model() == Model::Sen66 && vocResetPending(); }
     const char *label() const { return isSen69c() ? "SEN69C" : "SEN66"; }
     const char *serial() const { return "test-serial"; }
     bool isCo2WarmupActive() const { return isSen69c() && co2Warmup(); }

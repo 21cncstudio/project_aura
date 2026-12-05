@@ -426,6 +426,7 @@ void test_sensor_manager_command_lease_timeout_is_bounded_across_rollover() {
 }
 
 void test_sensor_manager_voc_reset_is_one_exclusive_operation() {
+    Sen6x::selectedModel() = Sen6x::Model::Sen69c;
     StorageManager storage;
     storage.begin();
     SensorManager manager;

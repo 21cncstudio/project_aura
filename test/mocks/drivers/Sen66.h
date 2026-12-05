@@ -28,6 +28,7 @@ struct Sen66TestState {
     uint32_t asc_call_count = 0;
     bool update_pressure_called = false;
     bool clear_voc_called = false;
+    bool voc_reset_pending = false;
     bool load_voc_called = false;
     bool save_voc_called = false;
     bool device_reset_called = false;
@@ -50,6 +51,12 @@ public:
     void loadVocState(StorageManager &) { state().load_voc_called = true; }
     void saveVocState(StorageManager &) { state().save_voc_called = true; }
     void clearVocState(StorageManager &) { state().clear_voc_called = true; }
+    void requestVocReset(StorageManager &storage) {
+        clearVocState(storage);
+        state().voc_reset_pending = true;
+        state().ok = false;
+    }
+    bool vocResetPending() const { return state().voc_reset_pending; }
     bool start(bool asc_enabled) {
         state().start_called = true;
         ++state().start_call_count;
@@ -72,6 +79,7 @@ public:
         state().late_start_active = false;
         state().busy = false;
         state().ok = state().start_ok;
+        if (state().ok) state().voc_reset_pending = false;
         return state().start_ok ? CooperativeStart::Result::Success
                                 : CooperativeStart::Result::Failed;
     }

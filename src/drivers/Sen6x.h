@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include <atomic>
 #include "drivers/Sen66.h"
 #include "drivers/Sen69c.h"
 
@@ -12,6 +13,7 @@ public:
     void loadVocState(StorageManager &storage);
     void saveVocState(StorageManager &storage);
     void clearVocState(StorageManager &storage);
+    bool requestSen66VocReset(StorageManager &storage);
     void beginLateStart(bool asc);
     CooperativeStart::Result pollLateStart(uint32_t now);
     bool start(bool asc);
@@ -38,6 +40,9 @@ public:
     bool sen66NeedsControlRecovery() const {
         return model_ == Model::Sen66 && sen66_.needsControlRecovery();
     }
+    bool sen66VocResetPending() const {
+        return model_ == Model::Sen66 && sen66_.vocResetPending();
+    }
     const char *label() const;
     const char *serial() const { return serial_; }
 private:
@@ -46,7 +51,8 @@ private:
     };
     Sen66 sen66_;
     Sen69c sen69c_;
-    Model model_ = Model::None;
+    // The VOC control selects its lease timeout before acquiring the lease.
+    std::atomic<Model> model_{Model::None};
     Phase phase_ = Phase::Idle;
     uint32_t due_ms_ = 0;
     bool asc_ = true;

@@ -19,6 +19,7 @@ public:
     void loadVocState(StorageManager &storage);
     void saveVocState(StorageManager &storage);
     void clearVocState(StorageManager &storage);
+    void requestVocReset(StorageManager &storage);
     bool start(bool asc_enabled);
     void beginLateStart(bool asc_enabled);
     CooperativeStart::Result pollLateStart(uint32_t now_ms);
@@ -35,6 +36,7 @@ public:
     bool isBusy() const { return busy_; }
     bool isMeasuring() const { return measuring_; }
     bool needsControlRecovery() const { return control_recovery_pending_; }
+    bool vocResetPending() const { return voc_reset_pending_; }
     bool isWarmupActive() const;
     int acquiredCo2() const { return acquired_co2_; }
     uint32_t lastDataMs() const { return last_data_ms_; }
@@ -113,6 +115,7 @@ private:
 
     uint8_t voc_state_[Config::SEN66_VOC_STATE_LEN] = {};
     bool voc_state_valid_ = false;
+    bool voc_reset_pending_ = false;
     uint32_t last_voc_state_save_ms_ = 0;
 
     bool co2_invalid_logged_ = false;

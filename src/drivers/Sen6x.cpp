@@ -34,10 +34,15 @@ void Sen6x::loadVocState(StorageManager &storage) {
     storage_ = &storage;
     sen66_.loadVocState(storage); // Preserve the installed SEN66 storage format.
 }
+bool Sen6x::requestSen66VocReset(StorageManager &storage) {
+    if (!isOk() || isBusy() || model_ != Model::Sen66) return false;
+    sen66_.requestVocReset(storage);
+    return true;
+}
 void Sen6x::beginLateStart(bool asc) {
     asc_ = asc;
     due_ms_ = millis();
-    if (sen66NeedsControlRecovery()) {
+    if (sen66NeedsControlRecovery() || sen66VocResetPending()) {
         // The selected sensor is known. Resynchronize its measurement state
         // with STOP before issuing any configuration commands.
         startDriver();

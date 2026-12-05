@@ -51,6 +51,7 @@ bool Sen66::begin() {
     last_data_ms_ = 0;
     last_voc_state_save_ms_ = 0;
     voc_state_valid_ = false;
+    voc_reset_pending_ = false;
     temp_offset_hw_active_ = false;
     temp_offset_hw_value_ = 0.0f;
     co2_invalid_logged_ = false;
@@ -110,6 +111,12 @@ void Sen66::clearVocState(StorageManager &storage) {
     storage.clearVocState();
     voc_state_valid_ = false;
     memset(voc_state_, 0, sizeof(voc_state_));
+}
+
+void Sen66::requestVocReset(StorageManager &storage) {
+    clearVocState(storage);
+    voc_reset_pending_ = true;
+    ok_ = false;
 }
 
 bool Sen66::writeCmdWithWord(uint16_t cmd, uint16_t word) {
@@ -675,9 +682,10 @@ void Sen66::beginLateStart(bool asc_enabled) {
     late_start_asc_write_attempt_ = 0;
     late_start_asc_verify_attempt_ = 0;
     late_start_due_ms_ = 0;
-    late_start_phase_ = (!measuring_ && !measurement_state_unknown_ && !control_recovery_pending_)
-        ? LateStartPhase::TempWrite
-        : LateStartPhase::StopWrite;
+    late_start_phase_ = (measuring_ || measurement_state_unknown_ ||
+                         control_recovery_pending_ || voc_reset_pending_)
+        ? LateStartPhase::StopWrite
+        : LateStartPhase::TempWrite;
     if (measurement_state_unknown_) {
         LOGI("SEN66", "forcing idle after warm restart");
     }
@@ -699,6 +707,7 @@ CooperativeStart::Result Sen66::finishLateStart(bool success, uint32_t now_ms) {
     last_voc_state_save_ms_ = now_ms;
     asc_default_known_ = false;
     control_recovery_pending_ = false;
+    voc_reset_pending_ = false;
     ok_ = true;
     return CooperativeStart::Result::Success;
 }
@@ -742,7 +751,9 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
             if (deadlineReached(now_ms, late_start_due_ms_)) {
                 measuring_ = false;
                 measurement_state_unknown_ = false;
-                late_start_phase_ = LateStartPhase::TempWrite;
+                late_start_phase_ = voc_reset_pending_
+                    ? LateStartPhase::DeviceResetWrite
+                    : LateStartPhase::TempWrite;
             }
             return CooperativeStart::Result::InProgress;
         case LateStartPhase::StopRetryWait:

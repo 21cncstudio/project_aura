@@ -1,4 +1,5 @@
 #include <unity.h>
+#include <algorithm>
 
 #include "ArduinoMock.h"
 #include "I2cMock.h"
@@ -82,7 +83,7 @@ struct ManagerRig {
         const auto until = getMillis() + duration_ms;
         while (getMillis() < until) poll();
     }
-    void boot(float humidity_offset = 0) {
+    void begin(float humidity_offset = 0) {
         I2cMock::setDevicePresent(addr, true);
         I2cMock::trackSen6xAscWrites();
         setString(0xD002, "00085300");
@@ -91,12 +92,25 @@ struct ManagerRig {
         setWord(Config::SEN66_CMD_FRC, 0x8000);
         setMeasurements();
         manager.begin(storage, 0, humidity_offset);
-        advanceMillis(Config::SEN66_STARTUP_GRACE_MS);
+    }
+    void boot(float humidity_offset = 0) {
+        begin(humidity_offset);
+        setMillis(manager.sen66NextRetryMsForTest());
         run(5000);
         TEST_ASSERT_TRUE(manager.isOk());
         TEST_ASSERT_TRUE(data.co2_valid);
     }
 };
+
+constexpr uint8_t saved_voc[] = {1, 2, 3, 4, 5, 6, 7, 8};
+
+uint64_t lastStartWriteMs() {
+    const auto &writes = I2cMock::sen6xWrites();
+    const auto start = std::find_if(writes.rbegin(), writes.rend(), [](const auto &write) {
+        return write.command == Config::SEN66_CMD_START;
+    });
+    return start == writes.rend() ? 0 : start->at_ms;
+}
 
 void assertManagerRecovers(ManagerRig &rig) {
     const auto first_recovery_write = I2cMock::sen6xWrites().size();
@@ -116,6 +130,7 @@ void assertManagerRecovers(ManagerRig &rig) {
 void setUp() {
     setMillis(0);
     I2cMock::reset();
+    StorageManager::resetTestPersistence();
     Logger::begin(Serial, Logger::Debug);
     Logger::setSerialOutputEnabled(false);
     Logger::setSensorsSerialOutputEnabled(false);
@@ -626,6 +641,252 @@ void test_sen66_frc_requires_three_minutes_since_each_start_across_wrap() {
                              "continuous measurement can exceed the 32-bit clock's period");
 }
 
+void test_sen66_manager_frc_restarts_warmup_after_cooperative_start() {
+    ManagerRig rig;
+    rig.begin();
+    uint16_t correction = 0;
+    const auto rejectWithoutI2c = [&](const char *when) {
+        const auto transactions = I2cMock::transactionCount();
+        TEST_ASSERT_FALSE_MESSAGE(rig.manager.calibrateFrc(420, false, 0, correction), when);
+        TEST_ASSERT_EQUAL_UINT32(transactions, I2cMock::transactionCount());
+    };
+
+    setMillis(2000);
+    rejectWithoutI2c("FRC at 2 s after boot");
+
+    setMillis(rig.manager.sen66NextRetryMsForTest());
+    for (unsigned i = 0; i < 90 && !rig.manager.isOk(); ++i) rig.poll();
+    TEST_ASSERT_TRUE(rig.manager.isOk());
+    const auto first_start = lastStartWriteMs();
+    TEST_ASSERT_TRUE(first_start > 0);
+    TEST_ASSERT_TRUE(getMillis() < first_start + 2000);
+    setMillis(first_start + 2000);
+    rejectWithoutI2c("FRC at 2 s after the initial cooperative Start");
+
+    setMillis(first_start + 180000);
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_STOP, true);
+    TEST_ASSERT_FALSE(rig.manager.setAscEnabled(false));
+    TEST_ASSERT_FALSE(rig.manager.isOk());
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_STOP, false);
+    assertManagerRecovers(rig);
+    const auto recovered_start = lastStartWriteMs();
+    TEST_ASSERT_TRUE(recovered_start > first_start + 180000);
+    rejectWithoutI2c("FRC immediately after cooperative recovery");
+    setMillis(recovered_start + 179999);
+    rejectWithoutI2c("FRC at 179999 ms after the recovery Start");
+    setMillis(recovered_start + 180000);
+    TEST_ASSERT_TRUE(rig.manager.calibrateFrc(420, false, 0, correction));
+    TEST_ASSERT_EQUAL_HEX16(0x8000, correction);
+}
+
+void test_sen66_frc_ffff_is_rejected_and_measurements_resume() {
+    ManagerRig rig;
+    rig.boot();
+    advanceMillis(181000);
+    setWord(Config::SEN66_CMD_FRC, 0xFFFF);
+    uint16_t correction = 0;
+    TEST_ASSERT_FALSE_MESSAGE(rig.manager.calibrateFrc(420, false, 0, correction),
+                              "SEN66 reports failed FRC as 0xFFFF");
+    TEST_ASSERT_EQUAL_HEX16(0xFFFF, correction);
+    TEST_ASSERT_TRUE(rig.manager.isOk());
+    TEST_ASSERT_EQUAL_UINT32(1, I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_STOP));
+    TEST_ASSERT_EQUAL_UINT32(1, I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_FRC));
+    TEST_ASSERT_EQUAL_UINT32(2, I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_START));
+    rig.data = {};
+    rig.run(5000);
+    TEST_ASSERT_TRUE(rig.data.co2_valid);
+    TEST_ASSERT_TRUE(rig.data.temp_valid);
+    TEST_ASSERT_TRUE(rig.data.voc_valid);
+    TEST_ASSERT_TRUE(rig.data.nox_valid);
+}
+
+void test_sen66_voc_reset_is_cooperative_and_waits_for_stop() {
+    ManagerRig rig;
+    TEST_ASSERT_TRUE(rig.storage.saveVocState(saved_voc, sizeof(saved_voc)));
+    I2cMock::enableSen6xBusyTiming();
+    rig.boot();
+    TEST_ASSERT_EQUAL_UINT32(1, I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_VOC_STATE));
+
+    // Make hourly VOC persistence due during the delay before Stop.
+    const uint16_t voc_words[] = {0x0910, 0x1112, 0x1314, 0x1516};
+    setWords(Config::SEN66_CMD_VOC_STATE, voc_words, 4);
+    setMillis(lastStartWriteMs() + Config::SEN66_VOC_STATE_SAVE_MS - 200);
+    rig.poll();
+    TEST_ASSERT_TRUE(rig.data.voc_valid);
+    TEST_ASSERT_TRUE(rig.data.nox_valid);
+    const auto request_ms = getMillis();
+    const auto transactions = I2cMock::transactionCount();
+    const auto &writes = I2cMock::sen6xWrites();
+    const auto first_reset_write = writes.size();
+    TEST_ASSERT_TRUE(rig.manager.resetVocState(rig.storage, 2000));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(transactions, I2cMock::transactionCount(),
+                                     "the button must issue no I2C transaction");
+    TEST_ASSERT_EQUAL_UINT64_MESSAGE(request_ms, getMillis(), "the button must not wait");
+    uint8_t stored[sizeof(saved_voc)]{};
+    TEST_ASSERT_FALSE(rig.storage.loadVocState(stored, sizeof(stored)));
+
+    setWord(Config::SEN66_CMD_DATA_READY, 0);
+    const auto first_poll = rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+    TEST_ASSERT_TRUE(first_poll.data_changed);
+    TEST_ASSERT_FALSE(rig.data.voc_valid);
+    TEST_ASSERT_FALSE(rig.data.nox_valid);
+    rig.run(1000);
+    TEST_ASSERT_EQUAL_UINT(first_reset_write, writes.size());
+    TEST_ASSERT_FALSE(rig.storage.loadVocState(stored, sizeof(stored)));
+    TEST_ASSERT_FALSE(rig.data.voc_valid);
+    TEST_ASSERT_FALSE(rig.data.nox_valid);
+    const auto deadline = getMillis() + 6000;
+    while (!rig.manager.isOk() && getMillis() < deadline) {
+        rig.poll();
+        TEST_ASSERT_FALSE(rig.data.voc_valid);
+        TEST_ASSERT_FALSE(rig.data.nox_valid);
+    }
+    TEST_ASSERT_TRUE(writes.size() >= first_reset_write + 4);
+    const auto &stop = writes[first_reset_write];
+    const auto &reset = writes[first_reset_write + 1];
+    const auto &config = writes[first_reset_write + 2];
+    const auto stop_to_reset_ms = reset.at_ms - stop.at_ms;
+    const auto reset_to_config_ms = config.at_ms - reset.at_ms;
+    TEST_ASSERT_EQUAL_HEX16_MESSAGE(Config::SEN66_CMD_STOP, stop.command, "Stop must be first");
+    TEST_ASSERT_EQUAL_HEX16(Config::SEN66_CMD_DEVICE_RESET, reset.command);
+    TEST_ASSERT_TRUE_MESSAGE(stop_to_reset_ms >= 1400, "Stop to Device Reset < 1400 ms");
+    TEST_ASSERT_EQUAL_HEX16(Config::SEN66_CMD_TEMP_OFFSET, config.command);
+    TEST_ASSERT_TRUE_MESSAGE(reset_to_config_ms >= 1200, "Device Reset to config < 1200 ms");
+    TEST_ASSERT_TRUE(rig.manager.isOk());
+    const auto config_ms = config.at_ms;
+    rig.run(1500);
+    TEST_ASSERT_FALSE(rig.data.voc_valid);
+    TEST_ASSERT_FALSE(rig.data.nox_valid);
+    TEST_ASSERT_EQUAL_UINT32(1, I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_STOP));
+    TEST_ASSERT_EQUAL_UINT32(1, I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_DEVICE_RESET));
+    TEST_ASSERT_EQUAL_UINT32(2, I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_START));
+    TEST_ASSERT_TRUE(lastStartWriteMs() > config_ms);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_VOC_STATE),
+                                     "the only 0x6181 must be the restore at boot");
+    TEST_ASSERT_FALSE(rig.storage.loadVocState(stored, sizeof(stored)));
+
+    setWord(Config::SEN66_CMD_DATA_READY, 1);
+    for (unsigned i = 0; i < 75 && !rig.data.voc_valid; ++i) rig.poll();
+    TEST_ASSERT_TRUE(rig.data.voc_valid);
+    TEST_ASSERT_TRUE(rig.data.nox_valid);
+    TEST_ASSERT_EQUAL_UINT32(0, I2cMock::sen6xBusyRejections());
+    printf("SEN66 button reset: Stop to Reset %llu ms, Reset to config %llu ms, busy rejects %u\n",
+           static_cast<unsigned long long>(stop_to_reset_ms),
+           static_cast<unsigned long long>(reset_to_config_ms),
+           unsigned(I2cMock::sen6xBusyRejections()));
+}
+
+void test_sen66_voc_reset_retries_after_reset_nack() {
+    ManagerRig rig;
+    rig.boot();
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_DEVICE_RESET, true);
+    TEST_ASSERT_TRUE_MESSAGE(rig.manager.resetVocState(rig.storage, 1000),
+                             "the button must accept the request before the reset write");
+    const auto &writes = I2cMock::sen6xWrites();
+    const auto first = writes.size();
+    for (unsigned i = 0; i < 200 && writes.size() < first + 2; ++i) rig.poll();
+    TEST_ASSERT_EQUAL_UINT(first + 2, writes.size());
+    TEST_ASSERT_EQUAL_HEX16(Config::SEN66_CMD_STOP, writes[first].command);
+    TEST_ASSERT_EQUAL_HEX16(Config::SEN66_CMD_DEVICE_RESET, writes[first + 1].command);
+    TEST_ASSERT_FALSE(rig.manager.isOk());
+    TEST_ASSERT_FALSE(rig.data.voc_valid);
+    TEST_ASSERT_FALSE(rig.data.nox_valid);
+
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_DEVICE_RESET, false);
+    rig.run(6000);
+    TEST_ASSERT_TRUE(rig.manager.isOk());
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(2, I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_DEVICE_RESET),
+                                     "the next attempt must still perform Device Reset");
+    TEST_ASSERT_EQUAL_HEX16(Config::SEN66_CMD_STOP, writes[first + 2].command);
+    TEST_ASSERT_EQUAL_HEX16(Config::SEN66_CMD_DEVICE_RESET, writes[first + 3].command);
+    TEST_ASSERT_TRUE(writes[first + 3].at_ms - writes[first + 2].at_ms >= 1400);
+    TEST_ASSERT_TRUE(rig.data.voc_valid);
+    TEST_ASSERT_TRUE(rig.data.nox_valid);
+}
+
+void test_sen66_voc_reset_retries_after_start_nack() {
+    ManagerRig rig;
+    rig.boot();
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_START, true);
+    TEST_ASSERT_TRUE(rig.manager.resetVocState(rig.storage, 1000));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_DEVICE_RESET),
+                                     "Device Reset runs after the button returns");
+    for (unsigned i = 0; i < 250 &&
+         I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_START) == 1; ++i) rig.poll();
+    TEST_ASSERT_EQUAL_UINT32(2, I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_START));
+    TEST_ASSERT_FALSE(rig.manager.isOk());
+    TEST_ASSERT_FALSE(rig.data.voc_valid);
+    TEST_ASSERT_FALSE(rig.data.nox_valid);
+
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_START, false);
+    rig.run(6000);
+    TEST_ASSERT_TRUE(rig.manager.isOk());
+    TEST_ASSERT_EQUAL_UINT32(2, I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_STOP));
+    TEST_ASSERT_EQUAL_UINT32(2, I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_DEVICE_RESET));
+    TEST_ASSERT_EQUAL_UINT32(3, I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_START));
+    TEST_ASSERT_TRUE(rig.data.voc_valid);
+    TEST_ASSERT_TRUE(rig.data.nox_valid);
+}
+
+void test_sen66_voc_reset_disconnected_sensor_exhausts_stop_retries() {
+    ManagerRig rig;
+    rig.boot();
+    I2cMock::setDevicePresent(addr, false);
+    TEST_ASSERT_TRUE_MESSAGE(rig.manager.resetVocState(rig.storage, 1000),
+                             "a live driver can queue reset even if its next write will fail");
+    const auto &writes = I2cMock::sen6xWrites();
+    const auto first = writes.size();
+    rig.run(120000);
+    TEST_ASSERT_FALSE(rig.manager.isOk());
+    TEST_ASSERT_FALSE(rig.data.voc_valid);
+    TEST_ASSERT_FALSE(rig.data.nox_valid);
+    auto next = first;
+    for (unsigned attempt = 0; attempt < StartupProbePolicy::kMaxAttempts; ++attempt) {
+        for (unsigned stop = 0; stop < 3; ++stop) {
+            TEST_ASSERT_TRUE(next < writes.size());
+            TEST_ASSERT_EQUAL_HEX16(Config::SEN66_CMD_STOP, writes[next++].command);
+        }
+        // The first attempt starts from a known measuring state. Only the later
+        // attempts have ambiguous state and use the existing emergency Reset.
+        if (attempt > 0) {
+            TEST_ASSERT_TRUE(next < writes.size());
+            TEST_ASSERT_EQUAL_HEX16(Config::SEN66_CMD_DEVICE_RESET, writes[next++].command);
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT(next, writes.size());
+    TEST_ASSERT_FALSE(rig.manager.resetVocState(rig.storage, 0));
+    rig.run(120000);
+    TEST_ASSERT_EQUAL_UINT(next, writes.size());
+}
+
+void test_sen66_voc_reset_refuses_busy_or_unhealthy_driver() {
+    ManagerRig rig;
+    TEST_ASSERT_TRUE(rig.storage.saveVocState(saved_voc, sizeof(saved_voc)));
+    rig.boot();
+    const auto rejectWithoutSideEffects = [&] {
+        const auto now = getMillis();
+        const auto transactions = I2cMock::transactionCount();
+        TEST_ASSERT_FALSE(rig.manager.resetVocState(rig.storage, 1000));
+        TEST_ASSERT_EQUAL_UINT64_MESSAGE(now, getMillis(), "a busy SEN66 must not block the button");
+        TEST_ASSERT_EQUAL_UINT32(transactions, I2cMock::transactionCount());
+        uint8_t stored[sizeof(saved_voc)]{};
+        TEST_ASSERT_TRUE(rig.storage.loadVocState(stored, sizeof(stored)));
+        TEST_ASSERT_EQUAL_MEMORY(saved_voc, stored, sizeof(stored));
+    };
+    rig.manager.setSharedI2cActiveUsersForTest(1);
+    rejectWithoutSideEffects();
+    rig.manager.setSharedI2cActiveUsersForTest(0);
+    TEST_ASSERT_TRUE(rig.manager.isOk());
+
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_STOP, true);
+    TEST_ASSERT_FALSE(rig.manager.setAscEnabled(false));
+    TEST_ASSERT_FALSE(rig.manager.isOk());
+    rejectWithoutSideEffects();
+    for (unsigned i = 0; i < 150 && !rig.manager.isBusy(); ++i) rig.poll();
+    TEST_ASSERT_TRUE(rig.manager.isBusy());
+    rejectWithoutSideEffects();
+}
+
 void test_sen66_busy_timing_during_start_poll_and_live_controls() {
     I2cMock::enableSen6xBusyTiming();
     ManagerRig rig;
@@ -640,6 +901,7 @@ void test_sen66_busy_timing_during_start_poll_and_live_controls() {
     const bool frc_ok = rig.manager.calibrateFrc(420, true, 1000, correction);
     const auto after_frc = I2cMock::sen6xBusyRejections();
     const bool reset_ok = rig.manager.resetVocState(rig.storage, 1000);
+    rig.run(6000);
     const auto reset_rejections = I2cMock::sen6xBusyRejections() - after_frc;
     printf("SEN66 startup: %u, minute of polls: %u, ASC: %u, FRC: %u, VOC reset: %u busy rejections\n",
            unsigned(start_rejections), unsigned(poll_rejections), unsigned(asc_rejections),
@@ -698,6 +960,13 @@ int main(int, char **) {
     RUN_TEST(test_sen66_disconnected_after_control_failure_exhausts_recovery);
     RUN_TEST(test_sen66_recovery_retries_when_asc_cannot_be_verified);
     RUN_TEST(test_sen66_frc_requires_three_minutes_since_each_start_across_wrap);
+    RUN_TEST(test_sen66_manager_frc_restarts_warmup_after_cooperative_start);
+    RUN_TEST(test_sen66_frc_ffff_is_rejected_and_measurements_resume);
+    RUN_TEST(test_sen66_voc_reset_is_cooperative_and_waits_for_stop);
+    RUN_TEST(test_sen66_voc_reset_retries_after_reset_nack);
+    RUN_TEST(test_sen66_voc_reset_retries_after_start_nack);
+    RUN_TEST(test_sen66_voc_reset_disconnected_sensor_exhausts_stop_retries);
+    RUN_TEST(test_sen66_voc_reset_refuses_busy_or_unhealthy_driver);
     RUN_TEST(test_sen66_busy_timing_during_start_poll_and_live_controls);
     RUN_TEST(test_sen66_humidity_offset_preserves_validity_only_for_in_range_raw_values);
     return UNITY_END();
