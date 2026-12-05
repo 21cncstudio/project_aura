@@ -39,7 +39,7 @@ bool Sen66::begin() {
     busy_ = false;
     measuring_ = false;
     control_recovery_pending_ = false;
-    last_poll_ms_ = 0;
+    next_poll_ms_ = 0;
     last_status_ms_ = 0;
     fail_count_ = 0;
     status_last_ = 0;
@@ -473,6 +473,11 @@ bool Sen66::stop() {
     return true;
 }
 
+void Sen66::recordMeasurementStart() {
+    last_measurement_start_ms_ = MonotonicClock::millis64();
+    next_poll_ms_ = last_measurement_start_ms_ + Config::SEN66_FIRST_POLL_DELAY_MS;
+}
+
 bool Sen66::startMeasurement() {
     if (measuring_) {
         return true;
@@ -484,7 +489,7 @@ bool Sen66::startMeasurement() {
         measurement_state_unknown_ = true;
         return false;
     }
-    last_measurement_start_ms_ = MonotonicClock::millis64();
+    recordMeasurementStart();
     delay(Config::SEN66_START_DELAY_MS);
     measuring_ = true;
     measurement_state_unknown_ = false;
@@ -818,8 +823,7 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
             co2_invalid_since_ms_ = 0;
             resetCo2Smoother();
             asc_default_known_ = true;
-            late_start_phase_ = LateStartPhase::TempWrite;
-            return CooperativeStart::Result::InProgress;
+            [[fallthrough]]; // Reset is complete. Send the next command on this pass.
         case LateStartPhase::TempWrite: {
             const float desired_correction = desiredTempCorrectionC();
             const int16_t offset_scaled =
@@ -885,14 +889,12 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
                 return CooperativeStart::Result::InProgress;
             }
             late_start_due_ms_ = millis() + Config::SEN66_CMD_DELAY_MS;
-            late_start_phase_ = LateStartPhase::AscReadWait;
-            return CooperativeStart::Result::InProgress;
-        case LateStartPhase::AscReadWait:
-            if (deadlineReached(now_ms, late_start_due_ms_)) {
-                late_start_phase_ = LateStartPhase::AscReadResponse;
-            }
+            late_start_phase_ = LateStartPhase::AscReadResponse;
             return CooperativeStart::Result::InProgress;
         case LateStartPhase::AscReadResponse: {
+            if (!deadlineReached(now_ms, late_start_due_ms_)) {
+                return CooperativeStart::Result::InProgress;
+            }
             uint16_t value = 0;
             if (readLateWord(value) && value == static_cast<uint16_t>(late_start_asc_target_)) {
                 LOGI("SEN66", "ASC %s", late_start_asc_target_ ? "enabled" : "disabled");
@@ -912,7 +914,7 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
                                  late_start_asc_target_ ? 1U : 0U)) {
                 late_start_asc_verify_attempt_ = 0;
                 late_start_due_ms_ = millis() + Config::SEN66_ASC_SETTLE_DELAY_MS;
-                late_start_phase_ = LateStartPhase::AscApplySettle;
+                late_start_phase_ = LateStartPhase::AscVerifyWrite;
             } else {
                 ++late_start_asc_write_attempt_;
                 if (late_start_asc_write_attempt_ >= Config::SEN66_ASC_WRITE_ATTEMPTS) {
@@ -924,12 +926,10 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
                 }
             }
             return CooperativeStart::Result::InProgress;
-        case LateStartPhase::AscApplySettle:
-            if (deadlineReached(now_ms, late_start_due_ms_)) {
-                late_start_phase_ = LateStartPhase::AscVerifyWrite;
-            }
-            return CooperativeStart::Result::InProgress;
         case LateStartPhase::AscVerifyWrite:
+            if (!deadlineReached(now_ms, late_start_due_ms_)) {
+                return CooperativeStart::Result::InProgress;
+            }
             if (I2C::write_cmd(Config::SEN66_ADDR, Config::SEN66_CMD_ASC, nullptr, 0) != ESP_OK) {
                 ++late_start_asc_verify_attempt_;
                 late_start_due_ms_ = millis() + Config::SEN66_ASC_RETRY_DELAY_MS;
@@ -937,14 +937,12 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
                 return CooperativeStart::Result::InProgress;
             }
             late_start_due_ms_ = millis() + Config::SEN66_CMD_DELAY_MS;
-            late_start_phase_ = LateStartPhase::AscVerifyWait;
-            return CooperativeStart::Result::InProgress;
-        case LateStartPhase::AscVerifyWait:
-            if (deadlineReached(now_ms, late_start_due_ms_)) {
-                late_start_phase_ = LateStartPhase::AscVerifyResponse;
-            }
+            late_start_phase_ = LateStartPhase::AscVerifyResponse;
             return CooperativeStart::Result::InProgress;
         case LateStartPhase::AscVerifyResponse: {
+            if (!deadlineReached(now_ms, late_start_due_ms_)) {
+                return CooperativeStart::Result::InProgress;
+            }
             uint16_t value = 0;
             if (readLateWord(value) && value == static_cast<uint16_t>(late_start_asc_target_)) {
                 LOGI("SEN66", "ASC %s", late_start_asc_target_ ? "enabled" : "disabled");
@@ -1036,7 +1034,7 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
                 // that ambiguity so the bounded outer retry starts with STOP.
                 return finishLateStart(false, now_ms);
             }
-            last_measurement_start_ms_ = MonotonicClock::millis64();
+            recordMeasurementStart();
             late_start_due_ms_ = millis() + Config::SEN66_START_DELAY_MS;
             late_start_phase_ = LateStartPhase::StartWait;
             return CooperativeStart::Result::InProgress;
@@ -1146,11 +1144,15 @@ void Sen66::poll(SensorData &data, bool &changed) {
     if (!ok_ || busy_ || !measuring_) {
         return;
     }
-    uint32_t now = millis();
-    if (now - last_poll_ms_ < Config::SEN66_POLL_MS) {
+    const auto now_ms = MonotonicClock::millis64();
+    if (now_ms < next_poll_ms_) {
         return;
     }
-    last_poll_ms_ = now;
+    next_poll_ms_ = now_ms + Config::SEN66_POLL_MS;
+    const auto now = static_cast<uint32_t>(now_ms);
+
+    bool ready = false;
+    const bool ready_read_ok = getDataReady(ready);
 
     if (now - last_status_ms_ >= Config::SEN66_STATUS_MS) {
         uint32_t status = 0;
@@ -1175,8 +1177,7 @@ void Sen66::poll(SensorData &data, bool &changed) {
         last_status_ms_ = now;
     }
 
-    bool ready = false;
-    if (!getDataReady(ready)) {
+    if (!ready_read_ok) {
         if (++fail_count_ == 3) {
             LOGW("SEN66", "data ready read failed");
             fail_count_ = 0;

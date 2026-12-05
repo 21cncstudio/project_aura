@@ -56,12 +56,9 @@ private:
         VocWrite,
         VocWait,
         AscReadWrite,
-        AscReadWait,
         AscReadResponse,
         AscApplyWrite,
-        AscApplySettle,
         AscVerifyWrite,
-        AscVerifyWait,
         AscVerifyResponse,
         AscRetryWait,
         AscFinalDelay,
@@ -88,6 +85,7 @@ private:
     void markControlFailure();
     bool restartAfterControl();
     bool startMeasurement();
+    void recordMeasurementStart();
     bool forceIdle();
     void resetCo2Smoother();
     bool setAscRaw(bool enabled);
@@ -102,7 +100,7 @@ private:
     bool ok_ = false;
     bool busy_ = false;
     bool measuring_ = false;
-    uint32_t last_poll_ms_ = 0;
+    int64_t next_poll_ms_ = 0;
     uint32_t last_status_ms_ = 0;
     uint8_t fail_count_ = 0;
     uint32_t status_last_ = 0;

@@ -1230,8 +1230,141 @@ void test_sen66_frc_pressure_failure_keeps_measurement_running() {
     TEST_ASSERT_GREATER_OR_EQUAL_UINT64(20, writes[next_write + 1].at_ms - writes[next_write].at_ms);
 }
 
+namespace {
+bool environmentValid(const SensorData &data) {
+    return data.temp_valid && data.hum_valid && data.pm_valid && data.pm05_valid &&
+           data.pm1_valid && data.pm25_valid && data.pm4_valid && data.pm10_valid;
+}
+
+struct VocResetTiming {
+    uint32_t frame_delay_ms;
+    uint32_t maximum_age_ms;
+    bool hid_environment;
+};
+
+VocResetTiming measureVocReset(bool asc, uint32_t press_phase, uint32_t pass_ms) {
+    setUp();
+    I2cMock::resetSen6xAscOnDeviceReset();
+    I2cMock::enableSen6xBusyTiming();
+    ManagerRig rig;
+    rig.asc = asc;
+    rig.boot();
+    advanceMillis(1000);
+    const auto previous_frame = getMillis();
+    auto reads = commandCount(Config::SEN66_CMD_READ_VALUES);
+    rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+    TEST_ASSERT_EQUAL_UINT32(++reads, commandCount(Config::SEN66_CMD_READ_VALUES));
+    TEST_ASSERT_TRUE(environmentValid(rig.data));
+    advanceMillis(press_phase);
+    const auto pressed = getMillis();
+    const auto previous_start = lastStartWriteMs();
+    TEST_ASSERT_TRUE(rig.manager.resetVocState(rig.storage, Config::SEN66_START_RETRY_MS));
+    setWord(Config::SEN66_CMD_DATA_READY, 0);
+    bool hid_environment = false;
+    while (getMillis() - pressed < 9000) {
+        const auto start = lastStartWriteMs();
+        if (start != previous_start && getMillis() >= start + 1100) {
+            setWord(Config::SEN66_CMD_DATA_READY, 1);
+        }
+        rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+        hid_environment |= !environmentValid(rig.data);
+        if (commandCount(Config::SEN66_CMD_READ_VALUES) > reads) {
+            TEST_ASSERT_EQUAL_UINT32(0, I2cMock::sen6xBusyRejections());
+            return {uint32_t(getMillis() - pressed), uint32_t(getMillis() - previous_frame), hid_environment};
+        }
+        advanceMillis(pass_ms);
+    }
+    TEST_FAIL_MESSAGE("No fresh frame after VOC reset");
+    return {};
+}
+
+void checkFirstReadyPoll(RealSen66 &sensor) {
+    const auto start = lastStartWriteMs();
+    SensorData data{};
+    bool changed = false;
+    const auto before = commandCount(Config::SEN66_CMD_DATA_READY);
+    setMillis(start + 1149);
+    sensor.poll(data, changed);
+    TEST_ASSERT_EQUAL_UINT32(before, commandCount(Config::SEN66_CMD_DATA_READY));
+    setMillis(start + 1150);
+    sensor.poll(data, changed);
+    TEST_ASSERT_EQUAL_UINT32(before + 1, commandCount(Config::SEN66_CMD_DATA_READY));
+    const auto &writes = I2cMock::sen6xWrites();
+    const auto ready = std::find_if(writes.rbegin(), writes.rend(), [](const auto &write) {
+        return write.command == Config::SEN66_CMD_DATA_READY;
+    });
+    TEST_ASSERT_EQUAL_UINT64(start + 1150, ready->at_ms);
+    setMillis(start + 2149);
+    sensor.poll(data, changed);
+    TEST_ASSERT_EQUAL_UINT32(before + 1, commandCount(Config::SEN66_CMD_DATA_READY));
+    setMillis(start + 2150);
+    sensor.poll(data, changed);
+    TEST_ASSERT_EQUAL_UINT32(before + 2, commandCount(Config::SEN66_CMD_DATA_READY));
+}
+} // namespace
+
+void test_sen66_voc_reset_leaves_half_a_second_of_staleness_margin() {
+    unsigned total_hidden = 0;
+    uint32_t maximum_age = 0;
+    for (bool asc : {true, false}) {
+        for (uint32_t pass_ms : {5U, 20U, 50U}) {
+            uint32_t latest_frame = 0;
+            uint32_t oldest_previous_frame = 0;
+            unsigned hidden = 0;
+            for (uint32_t phase = 0; phase < 1000; phase += 20) {
+                const auto timing = measureVocReset(asc, phase, pass_ms);
+                latest_frame = std::max(latest_frame, timing.frame_delay_ms);
+                oldest_previous_frame = std::max(oldest_previous_frame, timing.maximum_age_ms);
+                hidden += timing.hid_environment;
+            }
+            printf("SEN66 VOC sweep: ASC=%u step=%u latest_frame=%u margin=%d hidden=%u/50\n",
+                   unsigned(asc), unsigned(pass_ms), unsigned(latest_frame),
+                   int(Config::SEN66_STALE_MS) - int(oldest_previous_frame), hidden);
+            total_hidden += hidden;
+            maximum_age = std::max(maximum_age, oldest_previous_frame);
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(0, total_hidden);
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(Config::SEN66_STALE_MS - 500, maximum_age);
+}
+
+void test_sen66_first_ready_poll_is_1150ms_after_cooperative_start() {
+    I2cMock::setDevicePresent(addr, true);
+    setMeasurements();
+    setMillis((uint64_t{1} << 32) - 800); // First readiness deadline crosses zero.
+    RealSen66 sensor;
+    sensor.begin();
+    sensor.beginLateStart(true);
+    for (unsigned i = 0; i < 300 && sensor.isBusy(); ++i) {
+        sensor.pollLateStart(millis());
+        advanceMillis(20);
+    }
+    TEST_ASSERT_TRUE(sensor.isOk());
+    checkFirstReadyPoll(sensor);
+}
+
+void test_sen66_first_ready_poll_is_1150ms_after_frc_and_asc() {
+    I2cMock::setDevicePresent(addr, true);
+    I2cMock::trackSen6xAscWrites();
+    setMeasurements();
+    setWord(Config::SEN66_CMD_ASC, 1);
+    setWord(Config::SEN66_CMD_FRC, 0x8000);
+    RealSen66 sensor;
+    sensor.begin();
+    TEST_ASSERT_TRUE(sensor.start(true));
+    advanceMillis(180000);
+    uint16_t correction = 0;
+    TEST_ASSERT_TRUE(sensor.calibrateFRC(420, false, 0, correction));
+    checkFirstReadyPoll(sensor);
+    TEST_ASSERT_TRUE(sensor.setAscEnabled(false));
+    checkFirstReadyPoll(sensor);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_sen66_voc_reset_leaves_half_a_second_of_staleness_margin);
+    RUN_TEST(test_sen66_first_ready_poll_is_1150ms_after_cooperative_start);
+    RUN_TEST(test_sen66_first_ready_poll_is_1150ms_after_frc_and_asc);
     RUN_TEST(test_sen66_frc_pressure_failure_keeps_measurement_running);
     RUN_TEST(test_sen66_resends_pressure_after_cooperative_device_reset);
     RUN_TEST(test_sen66_resends_pressure_after_direct_device_reset);

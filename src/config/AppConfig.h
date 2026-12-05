@@ -484,6 +484,7 @@ namespace Config {
     }
 
     constexpr uint32_t SEN66_START_DELAY_MS = 50;
+    constexpr uint32_t SEN66_FIRST_POLL_DELAY_MS = 1150; // First sample is ready about 1.1 s after Start.
     constexpr uint32_t SEN66_STOP_DELAY_MS = 1400;
     constexpr uint32_t SEN66_CMD_DELAY_MS = 20;
     constexpr uint32_t SEN66_ASC_SETTLE_DELAY_MS = 120;
