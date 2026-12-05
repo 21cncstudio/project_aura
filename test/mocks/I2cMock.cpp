@@ -7,6 +7,7 @@
 
 #include "driver/i2c.h"
 #include "ArduinoMock.h"
+#include "esp_timer.h"
 
 struct MockI2cCmd {
     bool has_address = false;
@@ -40,6 +41,12 @@ struct DeviceState {
 };
 
 std::array<DeviceState, 256> g_devices{};
+constexpr uint8_t Sen6xAddress = 0x6B;
+bool g_sen6x_busy_timing = false;
+uint64_t g_sen6x_busy_until = 0;
+uint32_t g_sen6x_busy_rejections = 0;
+std::vector<I2cMock::Sen6xWrite> g_sen6x_writes;
+bool g_track_sen6x_asc_writes = false;
 uint32_t g_command_advance_ms = 0;
 uint32_t g_transaction_count = 0;
 std::array<uint32_t, 2> g_port_transaction_counts{};
@@ -65,6 +72,18 @@ void noteTransaction(i2c_port_t port) {
     advanceMillis(g_command_advance_ms);
 }
 
+// SEN6x datasheet v1.0, table 27. The other commands used by
+// these drivers (identity, ASC, pressure, status and samples) take 20 ms.
+uint32_t sen6xCommandTime(uint16_t command) {
+    switch (command) {
+        case 0x0021: return 50;
+        case 0x0104: return 1400;
+        case 0x6707: return 500;
+        case 0xD304: return 1200;
+        default: return 20;
+    }
+}
+
 void noteSensorCommand(DeviceState &state, uint16_t command) {
     state.last_sensor_cmd = command;
     state.has_last_sensor_cmd = true;
@@ -77,6 +96,11 @@ namespace I2cMock {
 
 void reset() {
     g_devices = {};
+    g_sen6x_busy_timing = false;
+    g_sen6x_busy_until = 0;
+    g_sen6x_busy_rejections = 0;
+    g_sen6x_writes.clear();
+    g_track_sen6x_asc_writes = false;
     g_command_advance_ms = 0;
     g_transaction_count = 0;
     g_port_transaction_counts = {};
@@ -230,6 +254,15 @@ uint32_t sensorCommandCount(uint8_t addr, uint16_t cmd) {
     return it == state.sensor_cmd_counts.end() ? 0U : it->second;
 }
 
+void enableSen6xBusyTiming() { g_sen6x_busy_timing = true; }
+uint32_t sen6xBusyRejections() { return g_sen6x_busy_rejections; }
+const std::vector<Sen6xWrite> &sen6xWrites() { return g_sen6x_writes; }
+void trackSen6xAscWrites() { g_track_sen6x_asc_writes = true; }
+uint16_t sen6xAscWord() {
+    const auto &response = device(Sen6xAddress).cmd_reads.at(0x6711);
+    return (static_cast<uint16_t>(response[0]) << 8) | response[1];
+}
+
 } // namespace I2cMock
 
 i2c_cmd_handle_t i2c_cmd_link_create() {
@@ -302,15 +335,35 @@ esp_err_t i2c_master_cmd_begin(i2c_port_t port, i2c_cmd_handle_t cmd, TickType_t
             return device(cmd->addr).probe_error;
         }
     }
+    const bool sen6x = cmd->addr == Sen6xAddress;
+    const bool has_command = cmd->payload.size() >= 2;
+    const uint16_t sensor_cmd = has_command
+        ? (static_cast<uint16_t>(cmd->payload[0]) << 8) | cmd->payload[1]
+        : 0;
+    const uint64_t now_ms = sen6x ? esp_timer_get_time() / 1000 : 0;
+    if (sen6x && has_command) {
+        g_sen6x_writes.push_back({sensor_cmd, now_ms});
+    }
     if (!device(cmd->addr).present) {
         return ESP_FAIL;
     }
-    if (cmd->payload.size() >= 2) {
-        const uint16_t sensor_cmd =
-            (static_cast<uint16_t>(cmd->payload[0]) << 8) | cmd->payload[1];
-        noteSensorCommand(device(cmd->addr), sensor_cmd);
-        if (device(cmd->addr).failing_cmds.count(sensor_cmd) != 0) {
+    if (sen6x && g_sen6x_busy_timing && now_ms < g_sen6x_busy_until) {
+        ++g_sen6x_busy_rejections;
+        return ESP_FAIL;
+    }
+    if (has_command) {
+        auto &state = device(cmd->addr);
+        noteSensorCommand(state, sensor_cmd);
+        if (state.failing_cmds.count(sensor_cmd) != 0) {
             return ESP_FAIL;
+        }
+        if (sen6x && g_sen6x_busy_timing) {
+            g_sen6x_busy_until = now_ms + sen6xCommandTime(sensor_cmd);
+        }
+        if (sen6x && g_track_sen6x_asc_writes && sensor_cmd == 0x6711 &&
+            cmd->payload.size() == 5) {
+            auto &response = state.cmd_reads[sensor_cmd];
+            response.assign(cmd->payload.begin() + 2, cmd->payload.end());
         }
     }
     return ESP_OK;

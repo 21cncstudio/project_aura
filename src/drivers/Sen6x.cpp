@@ -36,10 +36,16 @@ void Sen6x::loadVocState(StorageManager &storage) {
 }
 void Sen6x::beginLateStart(bool asc) {
     asc_ = asc;
+    due_ms_ = millis();
+    if (sen66NeedsControlRecovery()) {
+        // The selected sensor is known. Resynchronize its measurement state
+        // with STOP before issuing any configuration commands.
+        startDriver();
+        return;
+    }
     identity_valid_ = false;
     memset(serial_, 0, sizeof(serial_));
     phase_ = Phase::TypeCommand;
-    due_ms_ = millis();
 }
 CooperativeStart::Result Sen6x::identityFailed(const char *message) {
     phase_ = Phase::Idle;

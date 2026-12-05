@@ -916,7 +916,7 @@ SensorManager::PollResult SensorManager::poll(SensorData &data,
 
     const uint32_t freshness_now = millis();
     const uint32_t sen66_last_ms = sen6x_.lastDataMs();
-    if ((sen6x_.isSen69c() && !sen6x_.isOk()) ||
+    if ((sen6x_.isSen69c() && !sen6x_.isOk()) || sen6x_.sen66NeedsControlRecovery() ||
         (sen66_last_ms != 0 &&
          freshness_now - sen66_last_ms > Config::SEN66_STALE_MS)) {
         if (invalidate_sen66_fields(data)) {
@@ -1439,10 +1439,10 @@ bool SensorManager::calibrateFrc(uint16_t ref_ppm,
 void SensorManager::recoverMainAfterControlFailure(bool success) {
     // Only an explicit control operation rearms this finite attempt budget.
     // Poll failures alone must not create an endless reset/probe loop.
-    if (!success && sen6x_.isSen69c() && !sen6x_.isOk() && !sen6x_.isBusy() &&
-        sen66_probe_.succeeded()) {
+    if (!success && (sen6x_.isSen69c() || sen6x_.sen66NeedsControlRecovery()) &&
+        !sen6x_.isOk() && !sen6x_.isBusy() && sen66_probe_.succeeded()) {
         sen66_probe_.reset(millis() + 1000);
-        LOGW("Sensors", "SEN69C control failed; scheduling bounded reinitialization");
+        LOGW("Sensors", "%s control failed; scheduling bounded reinitialization", sen6x_.label());
     }
 }
 

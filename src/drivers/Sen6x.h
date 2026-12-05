@@ -35,6 +35,9 @@ public:
     uint32_t hchoLastDataMs() const { return isSen69c() ? sen69c_.hchoLastDataMs() : 0; }
     bool isSen69c() const { return model_ == Model::Sen69c; }
     Model model() const { return model_; }
+    bool sen66NeedsControlRecovery() const {
+        return model_ == Model::Sen66 && sen66_.needsControlRecovery();
+    }
     const char *label() const;
     const char *serial() const { return serial_; }
 private:

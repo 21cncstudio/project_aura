@@ -6,6 +6,7 @@
 #include "core/Logger.h"
 #include "drivers/Sen6x.h" // Load the native mocks before selecting the real drivers below.
 #include "esp_system.h"
+#include "../../src/ui/UiCo2Workflow.h"
 
 #define private public
 #define Sen66 RealSen66
@@ -32,6 +33,82 @@ void encodeWords(const uint16_t *words, size_t word_count, uint8_t *out) {
         out[i * 3 + 1] = static_cast<uint8_t>(words[i] & 0xFF);
         out[i * 3 + 2] = I2C::crc8(&out[i * 3], 2);
     }
+}
+
+constexpr uint8_t addr = Config::SEN66_ADDR;
+
+void setWords(uint16_t cmd, const uint16_t *words, size_t count) {
+    uint8_t frame[48]{};
+    encodeWords(words, count, frame);
+    I2cMock::setCommandRead(addr, cmd, frame, count * 3);
+}
+
+void setWord(uint16_t cmd, uint16_t value) {
+    setWords(cmd, &value, 1);
+}
+
+void setString(uint16_t cmd, const char *value) {
+    char padded[32]{};
+    strncpy(padded, value, sizeof(padded) - 1);
+    uint16_t words[16]{};
+    for (size_t i = 0; i < 16; ++i) {
+        words[i] = (uint16_t(uint8_t(padded[2 * i])) << 8) | uint8_t(padded[2 * i + 1]);
+    }
+    setWords(cmd, words, 16);
+}
+
+void setMeasurements(uint16_t humidity = 5000) {
+    const uint16_t values[] = {10, 20, 30, 40, humidity, 4800, 1000, 10, 650};
+    const uint16_t numbers[] = {100, 0, 0, 0, 0};
+    const uint16_t status[] = {0, 0};
+    setWord(Config::SEN66_CMD_DATA_READY, 1);
+    setWords(Config::SEN66_CMD_READ_VALUES, values, 9);
+    setWords(Config::SEN66_CMD_READ_NUM_CONC, numbers, 5);
+    setWords(Config::SEN66_CMD_READ_STATUS, status, 2);
+}
+
+struct ManagerRig {
+    StorageManager storage;
+    PressureHistory history;
+    RealSensorManager manager;
+    SensorData data{};
+    bool asc = true;
+
+    void poll() {
+        manager.poll(data, storage, history, asc);
+        advanceMillis(20);
+    }
+    void run(uint64_t duration_ms) {
+        const auto until = getMillis() + duration_ms;
+        while (getMillis() < until) poll();
+    }
+    void boot(float humidity_offset = 0) {
+        I2cMock::setDevicePresent(addr, true);
+        I2cMock::trackSen6xAscWrites();
+        setString(0xD002, "00085300");
+        setString(0xD033, "ABCD");
+        setWord(Config::SEN66_CMD_ASC, 1);
+        setWord(Config::SEN66_CMD_FRC, 0x8000);
+        setMeasurements();
+        manager.begin(storage, 0, humidity_offset);
+        advanceMillis(Config::SEN66_STARTUP_GRACE_MS);
+        run(5000);
+        TEST_ASSERT_TRUE(manager.isOk());
+        TEST_ASSERT_TRUE(data.co2_valid);
+    }
+};
+
+void assertManagerRecovers(ManagerRig &rig) {
+    const auto first_recovery_write = I2cMock::sen6xWrites().size();
+    rig.poll();
+    TEST_ASSERT_FALSE(rig.data.co2_valid);
+    rig.run(8000);
+    TEST_ASSERT_TRUE_MESSAGE(rig.manager.isOk(), "manager completed bounded reinitialization");
+    TEST_ASSERT_TRUE(rig.data.co2_valid);
+    TEST_ASSERT_TRUE(rig.data.temp_valid);
+    TEST_ASSERT_TRUE(first_recovery_write < I2cMock::sen6xWrites().size());
+    TEST_ASSERT_EQUAL_HEX16(Config::SEN66_CMD_STOP,
+                            I2cMock::sen6xWrites()[first_recovery_write].command);
 }
 
 } // namespace
@@ -406,6 +483,110 @@ void test_legacy_sen66_starts_and_persists_voc_without_serial() {
     TEST_ASSERT_EQUAL_MEMORY(expected, saved, sizeof(saved));
 }
 
+void test_sen66_failed_frc_write_restarts_and_publishes_samples() {
+    ManagerRig rig;
+    rig.boot();
+    advanceMillis(181000);
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_FRC, true);
+    uint16_t correction = 0;
+    TEST_ASSERT_FALSE(rig.manager.calibrateFrc(420, false, 0, correction));
+    TEST_ASSERT_TRUE(rig.manager.isOk());
+    TEST_ASSERT_EQUAL_UINT32(1, I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_STOP));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(2, I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_START),
+                                     "SEN66 must Start even when the FRC write fails");
+    rig.data = {};
+    rig.run(5000);
+    TEST_ASSERT_TRUE(rig.data.co2_valid);
+    TEST_ASSERT_TRUE(rig.data.temp_valid);
+}
+
+void test_sen66_failed_frc_and_restart_reinitialize_from_stop() {
+    ManagerRig rig;
+    rig.boot();
+    advanceMillis(181000);
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_FRC, true);
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_START, true);
+    uint16_t correction = 0;
+    TEST_ASSERT_FALSE(rig.manager.calibrateFrc(420, false, 0, correction));
+    TEST_ASSERT_FALSE(rig.manager.isOk());
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_FRC, false);
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_START, false);
+    assertManagerRecovers(rig);
+}
+
+void test_sen66_failed_asc_restart_reapplies_saved_asc() {
+    ManagerRig rig;
+    rig.boot();
+    rig.storage.config().asc_enabled = true;
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_START, true);
+    const bool applied = rig.manager.setAscEnabled(false);
+    const auto ui = UiCo2Workflow::finishAscApply(rig.asc, false, applied);
+    rig.asc = ui.runtime_enabled;
+    rig.storage.config().asc_enabled = ui.config_enabled;
+    TEST_ASSERT_FALSE(applied);
+    TEST_ASSERT_TRUE(rig.asc);
+    TEST_ASSERT_TRUE(rig.storage.config().asc_enabled);
+    const auto before = I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_ASC);
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_START, false);
+    assertManagerRecovers(rig);
+    TEST_ASSERT_EQUAL_UINT32(before + 3, I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_ASC));
+    const auto actual_asc = I2cMock::sen6xAscWord();
+    TEST_ASSERT_EQUAL(rig.storage.config().asc_enabled, actual_asc);
+    TEST_ASSERT_EQUAL(rig.asc, actual_asc);
+}
+
+void test_sen66_failed_stop_reinitializes_from_stop() {
+    ManagerRig rig;
+    rig.boot();
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_STOP, true);
+    TEST_ASSERT_FALSE(rig.manager.setAscEnabled(false));
+    TEST_ASSERT_FALSE(rig.manager.isOk());
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_STOP, false);
+    assertManagerRecovers(rig);
+}
+
+void test_sen66_disconnected_after_control_failure_exhausts_recovery() {
+    ManagerRig rig;
+    rig.boot();
+    I2cMock::setDevicePresent(addr, false);
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_STOP, true);
+    const auto attempts_before = I2cMock::sen6xWrites().size();
+    TEST_ASSERT_FALSE(rig.manager.setAscEnabled(false));
+    TEST_ASSERT_FALSE(rig.manager.isOk());
+    rig.run(120000);
+    unsigned stops = 0;
+    unsigned resets = 0;
+    const auto &writes = I2cMock::sen6xWrites();
+    for (auto i = attempts_before; i < writes.size(); ++i) {
+        stops += writes[i].command == Config::SEN66_CMD_STOP;
+        resets += writes[i].command == Config::SEN66_CMD_DEVICE_RESET;
+    }
+    TEST_ASSERT_EQUAL_UINT(1 + 3 * StartupProbePolicy::kMaxAttempts, stops);
+    TEST_ASSERT_EQUAL_UINT(StartupProbePolicy::kMaxAttempts, resets);
+    TEST_ASSERT_FALSE(rig.manager.setAscEnabled(false));
+    const auto exhausted_writes = writes.size();
+    rig.run(120000);
+    TEST_ASSERT_EQUAL_UINT(exhausted_writes, writes.size());
+    TEST_ASSERT_FALSE(rig.manager.isOk());
+}
+
+void test_sen66_recovery_retries_when_asc_cannot_be_verified() {
+    ManagerRig rig;
+    rig.boot();
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_STOP, true);
+    TEST_ASSERT_FALSE(rig.manager.setAscEnabled(false));
+    TEST_ASSERT_FALSE(rig.manager.isOk());
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_STOP, false);
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_ASC, true);
+    rig.run(8000);
+    TEST_ASSERT_FALSE(rig.manager.isOk());
+    TEST_ASSERT_EQUAL_UINT32(1, I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_START));
+    I2cMock::setCommandFailure(addr, Config::SEN66_CMD_ASC, false);
+    rig.run(8000);
+    TEST_ASSERT_TRUE(rig.manager.isOk());
+    TEST_ASSERT_TRUE(rig.data.co2_valid);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_sen66_gas_warmup_expires_once_across_millis_wrap);
@@ -419,6 +600,12 @@ int main(int, char **) {
     RUN_TEST(test_real_sen66_failed_synchronous_start_forces_stop_on_next_retry);
     RUN_TEST(test_real_sen66_cooperative_final_asc_failure_waits_and_reads_status);
     RUN_TEST(test_legacy_sen66_starts_and_persists_voc_without_serial);
+    RUN_TEST(test_sen66_failed_frc_write_restarts_and_publishes_samples);
+    RUN_TEST(test_sen66_failed_frc_and_restart_reinitialize_from_stop);
+    RUN_TEST(test_sen66_failed_asc_restart_reapplies_saved_asc);
+    RUN_TEST(test_sen66_failed_stop_reinitializes_from_stop);
+    RUN_TEST(test_sen66_disconnected_after_control_failure_exhausts_recovery);
+    RUN_TEST(test_sen66_recovery_retries_when_asc_cannot_be_verified);
     return UNITY_END();
 }
 

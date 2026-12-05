@@ -77,6 +77,7 @@ public:
     }
     bool isLateStartActive() const { return state().late_start_active; }
     bool stop() { return true; }
+    bool needsControlRecovery() const { return false; }
     void poll(SensorData &data, bool &changed) {
         ++state().poll_call_count;
         delay(state().poll_delay_ms);

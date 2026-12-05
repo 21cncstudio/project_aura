@@ -34,6 +34,7 @@ public:
     bool isOk() const { return ok_; }
     bool isBusy() const { return busy_; }
     bool isMeasuring() const { return measuring_; }
+    bool needsControlRecovery() const { return control_recovery_pending_; }
     bool isWarmupActive() const;
     int acquiredCo2() const { return acquired_co2_; }
     uint32_t lastDataMs() const { return last_data_ms_; }
@@ -80,6 +81,8 @@ private:
     bool readStatus(uint32_t &status);
     bool setTemperatureOffsetParams(float offset_c, float slope, uint16_t time_constant_s, uint16_t slot);
     bool applyTempOffsetParams();
+    void markControlFailure();
+    bool restartAfterControl();
     bool startMeasurement();
     bool forceIdle();
     void resetCo2Smoother();
@@ -119,6 +122,7 @@ private:
     int co2_idx_ = 0;
     bool asc_default_known_ = false;
     bool measurement_state_unknown_ = false;
+    bool control_recovery_pending_ = false;
     LateStartPhase late_start_phase_ = LateStartPhase::Idle;
     uint32_t late_start_due_ms_ = 0;
     bool late_start_asc_enabled_ = true;

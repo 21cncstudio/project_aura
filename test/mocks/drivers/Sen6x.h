@@ -26,6 +26,9 @@ public:
     uint32_t pm05LastDataMs() const { return isSen69c() ? state().pm05_last_data_ms : lastDataMs(); }
     bool isSen69c() const { return selectedModel() == Model::Sen69c; }
     Model model() const { return selectedModel(); }
+    bool sen66NeedsControlRecovery() const {
+        return model() == Model::Sen66 && controlStartFailure() && !isOk();
+    }
     const char *label() const { return isSen69c() ? "SEN69C" : "SEN66"; }
     const char *serial() const { return "test-serial"; }
     bool isCo2WarmupActive() const { return isSen69c() && co2Warmup(); }

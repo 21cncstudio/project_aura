@@ -1627,6 +1627,34 @@ void test_sensor_manager_leaves_optional_absence_summary_to_drivers() {
     }
 }
 
+void test_sensor_manager_schedules_recovery_after_sen66_control_failure() {
+    StorageManager storage;
+    storage.begin();
+    PressureHistory history;
+    SensorManager manager;
+    SensorData data{};
+    Sen66::state().ok = false;
+    manager.begin(storage, 0, 0);
+    setMillis(Config::SEN66_STARTUP_GRACE_MS + 1000);
+    for (unsigned i = 0; i < 100 && !manager.isOk(); ++i) {
+        manager.poll(data, storage, history, true);
+        advanceMillis(20);
+    }
+    TEST_ASSERT_TRUE(manager.isOk());
+
+    Sen6x::controlStartFailure() = true;
+    TEST_ASSERT_FALSE(manager.setAscEnabled(false));
+    TEST_ASSERT_FALSE(manager.isOk());
+    Sen6x::controlStartFailure() = false;
+    for (unsigned i = 0; i < 100 && !manager.isOk(); ++i) {
+        manager.poll(data, storage, history, true);
+        advanceMillis(20);
+    }
+    TEST_ASSERT_TRUE_MESSAGE(manager.isOk(), "SEN66 recovered from failed control operation");
+    TEST_ASSERT_EQUAL_UINT(2, Sen66::state().late_start_begin_count);
+    TEST_ASSERT_TRUE(Sen66::state().asc_enabled);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_sensor_manager_leaves_optional_absence_summary_to_drivers);
@@ -1690,5 +1718,6 @@ int main(int, char **) {
     RUN_TEST(test_sensor_manager_hcho_probe_stops_after_five_attempts);
     RUN_TEST(test_sensor_manager_sen66_uses_grace_then_bounded_startup_schedule);
     RUN_TEST(test_sensor_manager_late_probes_are_serialized_round_robin);
+    RUN_TEST(test_sensor_manager_schedules_recovery_after_sen66_control_failure);
     return UNITY_END();
 }

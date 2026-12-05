@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 #include "driver/i2c.h"
 
@@ -42,5 +43,16 @@ i2c_port_t configuredPort();
 i2c_port_t installedPort();
 const i2c_config_t &configuredConfig();
 uint32_t sensorCommandCount(uint8_t addr, uint16_t cmd);
+
+struct Sen6xWrite {
+    uint16_t command;
+    uint64_t at_ms;
+};
+
+void enableSen6xBusyTiming();
+uint32_t sen6xBusyRejections();
+const std::vector<Sen6xWrite> &sen6xWrites();
+void trackSen6xAscWrites();
+uint16_t sen6xAscWord();
 
 } // namespace I2cMock
