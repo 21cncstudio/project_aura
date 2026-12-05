@@ -17,6 +17,8 @@
 
 namespace {
 
+constexpr int64_t FrcMinMeasurementMs = 180000;
+
 bool sen66AscDefaultsKnownAfterReset() {
     return boot_peripherals_cold_start;
 }
@@ -41,6 +43,7 @@ bool Sen66::begin() {
     fail_count_ = 0;
     status_last_ = 0;
     measure_start_ms_ = -1;
+    last_measurement_start_ms_ = -1;
     last_pressure_ms_ = 0;
     last_pressure_hpa_ = 0;
     pressure_fail_count_ = 0;
@@ -479,6 +482,7 @@ bool Sen66::startMeasurement() {
         measurement_state_unknown_ = true;
         return false;
     }
+    last_measurement_start_ms_ = MonotonicClock::millis64();
     delay(Config::SEN66_START_DELAY_MS);
     measuring_ = true;
     measurement_state_unknown_ = false;
@@ -993,6 +997,7 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
                 measurement_state_unknown_ = true;
                 return finishLateStart(false, now_ms);
             }
+            last_measurement_start_ms_ = MonotonicClock::millis64();
             late_start_due_ms_ = millis() + Config::SEN66_START_DELAY_MS;
             late_start_phase_ = LateStartPhase::StartWait;
             return CooperativeStart::Result::InProgress;
@@ -1035,7 +1040,11 @@ bool Sen66::setAscEnabled(bool enabled) {
 
 bool Sen66::calibrateFRC(uint16_t ref_ppm, bool has_pressure, float pressure_hpa,
                          uint16_t &correction) {
-    if (!ok_) {
+    if (!ok_ || !measuring_) {
+        return false;
+    }
+    if (MonotonicClock::millis64() - last_measurement_start_ms_ < FrcMinMeasurementMs) {
+        LOGW("SEN66", "FRC requires 3 minutes of continuous measurement");
         return false;
     }
     busy_ = true;

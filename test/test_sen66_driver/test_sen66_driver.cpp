@@ -587,6 +587,70 @@ void test_sen66_recovery_retries_when_asc_cannot_be_verified() {
     TEST_ASSERT_TRUE(rig.data.co2_valid);
 }
 
+void test_sen66_frc_requires_three_minutes_since_each_start_across_wrap() {
+    I2cMock::setDevicePresent(addr, true);
+    I2cMock::trackSen6xAscWrites();
+    setWord(Config::SEN66_CMD_ASC, 1);
+    setWord(Config::SEN66_CMD_FRC, 0x8000);
+    RealSen66 sensor;
+    sensor.begin();
+
+    // Exercise a low 32-bit clock that wraps during the first measurement,
+    // then prove a restart resets the FRC timer at uptime beyond 49 days.
+    setMillis((uint64_t{1} << 32) - 180000);
+    TEST_ASSERT_TRUE(sensor.start(true));
+    uint64_t started = MonotonicClock::millis64();
+    uint16_t correction = 0;
+    setMillis(started + 179000);
+    const auto before_early_frc = I2cMock::transactionCount();
+    TEST_ASSERT_FALSE_MESSAGE(sensor.calibrateFRC(420, false, 0, correction), "FRC at 179 s");
+    TEST_ASSERT_EQUAL_UINT32(before_early_frc, I2cMock::transactionCount());
+    TEST_ASSERT_TRUE(sensor.measuring_);
+    setMillis(started + 181000);
+    TEST_ASSERT_TRUE(sensor.calibrateFRC(420, false, 0, correction));
+    TEST_ASSERT_EQUAL_HEX16(0x8000, correction);
+    TEST_ASSERT_TRUE(MonotonicClock::millis64() > uint64_t{49} * 24 * 60 * 60 * 1000);
+
+    started = MonotonicClock::millis64();
+    setMillis(started + 179000);
+    const auto before_second_frc = I2cMock::transactionCount();
+    TEST_ASSERT_FALSE_MESSAGE(sensor.calibrateFRC(420, false, 0, correction),
+                              "FRC at 179 s after the previous FRC restarted measurement");
+    TEST_ASSERT_EQUAL_UINT32(before_second_frc, I2cMock::transactionCount());
+    setMillis(started + 181000);
+    TEST_ASSERT_TRUE(sensor.calibrateFRC(420, false, 0, correction));
+
+    advanceMillis(179000);
+    setMillis(MonotonicClock::millis64() + (uint64_t{1} << 32));
+    TEST_ASSERT_TRUE_MESSAGE(sensor.calibrateFRC(420, false, 0, correction),
+                             "continuous measurement can exceed the 32-bit clock's period");
+}
+
+void test_sen66_busy_timing_during_start_poll_and_live_controls() {
+    I2cMock::enableSen6xBusyTiming();
+    ManagerRig rig;
+    rig.boot();
+    const auto start_rejections = I2cMock::sen6xBusyRejections();
+    rig.run(60000);
+    const auto poll_rejections = I2cMock::sen6xBusyRejections() - start_rejections;
+    const bool asc_ok = rig.manager.setAscEnabled(false);
+    const auto asc_rejections = I2cMock::sen6xBusyRejections() - start_rejections - poll_rejections;
+    advanceMillis(181000);
+    uint16_t correction = 0;
+    const bool frc_ok = rig.manager.calibrateFrc(420, true, 1000, correction);
+    const auto after_frc = I2cMock::sen6xBusyRejections();
+    const bool reset_ok = rig.manager.resetVocState(rig.storage, 1000);
+    const auto reset_rejections = I2cMock::sen6xBusyRejections() - after_frc;
+    printf("SEN66 startup: %u, minute of polls: %u, ASC: %u, FRC: %u, VOC reset: %u busy rejections\n",
+           unsigned(start_rejections), unsigned(poll_rejections), unsigned(asc_rejections),
+           unsigned(after_frc - start_rejections - poll_rejections - asc_rejections),
+           unsigned(reset_rejections));
+    TEST_ASSERT_EQUAL_UINT(0, I2cMock::sen6xBusyRejections());
+    TEST_ASSERT_TRUE(asc_ok);
+    TEST_ASSERT_TRUE(frc_ok);
+    TEST_ASSERT_TRUE(reset_ok);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_sen66_gas_warmup_expires_once_across_millis_wrap);
@@ -606,6 +670,8 @@ int main(int, char **) {
     RUN_TEST(test_sen66_failed_stop_reinitializes_from_stop);
     RUN_TEST(test_sen66_disconnected_after_control_failure_exhausts_recovery);
     RUN_TEST(test_sen66_recovery_retries_when_asc_cannot_be_verified);
+    RUN_TEST(test_sen66_frc_requires_three_minutes_since_each_start_across_wrap);
+    RUN_TEST(test_sen66_busy_timing_during_start_poll_and_live_controls);
     return UNITY_END();
 }
 
