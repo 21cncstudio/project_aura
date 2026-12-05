@@ -773,9 +773,9 @@ SensorManager::PollResult SensorManager::poll(SensorData &data,
 
     const LateProbeKind late_probe_at_entry = late_probe_kind_;
     if (late_probe_kind_ != LateProbeKind::None) {
-        pollActiveLateProbe(probe_now, result);
+        pollActiveLateProbe(probe_now, co2_asc_enabled, result);
     } else {
-        startNextLateProbe(probe_now, co2_asc_enabled);
+        startNextLateProbe(probe_now);
     }
     if (sen6x_.isSen69c()) hcho_sensor_type_ = HCHO_SENSOR_SEN69C;
     const bool pressure_late_this_poll =
@@ -1034,7 +1034,7 @@ bool SensorManager::detectHchoSensor() {
     return false;
 }
 
-void SensorManager::startNextLateProbe(uint32_t now_ms, bool co2_asc_enabled) {
+void SensorManager::startNextLateProbe(uint32_t now_ms) {
     const bool due[3] = {
         pressure_sensor_ == PRESSURE_NONE && pressure_probe_.shouldAttempt(now_ms),
         hcho_sensor_type_ == HCHO_SENSOR_NONE && !sen6x_.isSen69c() &&
@@ -1060,14 +1060,13 @@ void SensorManager::startNextLateProbe(uint32_t now_ms, bool co2_asc_enabled) {
                 : HchoLateStage::Sfa40;
             late_probe_kind_ = LateProbeKind::Hcho;
         } else {
-            late_sen66_asc_enabled_ = co2_asc_enabled;
             late_probe_kind_ = LateProbeKind::Sen66;
         }
         return;
     }
 }
 
-void SensorManager::pollActiveLateProbe(uint32_t now_ms, PollResult &result) {
+void SensorManager::pollActiveLateProbe(uint32_t now_ms, bool co2_asc_enabled, PollResult &result) {
     if (!late_driver_started_) {
         switch (late_probe_kind_) {
             case LateProbeKind::Pressure:
@@ -1087,7 +1086,7 @@ void SensorManager::pollActiveLateProbe(uint32_t now_ms, PollResult &result) {
                 }
                 break;
             case LateProbeKind::Sen66:
-                sen6x_.beginLateStart(late_sen66_asc_enabled_);
+                sen6x_.beginLateStart(co2_asc_enabled);
                 break;
             case LateProbeKind::None:
             default:
@@ -1184,6 +1183,7 @@ void SensorManager::pollActiveLateProbe(uint32_t now_ms, PollResult &result) {
     }
 
     if (late_probe_kind_ == LateProbeKind::Sen66) {
+        sen6x_.setLateStartAsc(co2_asc_enabled);
         start_result = sen6x_.pollLateStart(now_ms);
         if (start_result == CooperativeStart::Result::InProgress) {
             return;

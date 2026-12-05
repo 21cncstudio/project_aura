@@ -22,6 +22,7 @@ public:
     void requestVocReset(StorageManager &storage);
     bool start(bool asc_enabled);
     void beginLateStart(bool asc_enabled);
+    void setLateStartAsc(bool enabled);
     CooperativeStart::Result pollLateStart(uint32_t now_ms);
     bool isLateStartActive() const { return late_start_phase_ != LateStartPhase::Idle; }
     bool stop();
@@ -72,6 +73,7 @@ private:
     };
 
     CooperativeStart::Result finishLateStart(bool success, uint32_t now_ms);
+    CooperativeStart::Result finishLateAscFailure(uint32_t now_ms);
     bool readLateWord(uint16_t &value);
     bool writeCmdWithWord(uint16_t cmd, uint16_t word);
     bool writeCmdWithWords(uint16_t cmd, const uint16_t *words, size_t count);
@@ -130,6 +132,9 @@ private:
     LateStartPhase late_start_phase_ = LateStartPhase::Idle;
     uint32_t late_start_due_ms_ = 0;
     bool late_start_asc_enabled_ = true;
+    bool late_start_asc_target_ = true;
+    bool late_start_asc_changed_ = false;
+    bool late_start_asc_reconfigure_ = false;
     uint8_t late_start_stop_attempt_ = 0;
     uint8_t late_start_asc_write_attempt_ = 0;
     uint8_t late_start_asc_verify_attempt_ = 0;

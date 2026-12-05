@@ -1,5 +1,6 @@
 #include <unity.h>
 #include <algorithm>
+#include <initializer_list>
 
 #include "ArduinoMock.h"
 #include "I2cMock.h"
@@ -83,10 +84,10 @@ struct ManagerRig {
         const auto until = getMillis() + duration_ms;
         while (getMillis() < until) poll();
     }
-    void begin(float humidity_offset = 0) {
+    void begin(float humidity_offset = 0, bool sen69c = false) {
         I2cMock::setDevicePresent(addr, true);
         I2cMock::trackSen6xAscWrites();
-        setString(0xD002, "00085300");
+        setString(0xD002, sen69c ? "00085900" : "00085300");
         setString(0xD033, "ABCD");
         setWord(Config::SEN66_CMD_ASC, 1);
         setWord(Config::SEN66_CMD_FRC, 0x8000);
@@ -1009,8 +1010,172 @@ void test_sen66_humidity_offset_preserves_validity_only_for_in_range_raw_values(
     TEST_ASSERT_FALSE(rig.data.hum_valid);
 }
 
+namespace {
+
+unsigned commandCount(uint16_t command) {
+    return I2cMock::sensorCommandCount(addr, command);
+}
+
+void pollUntilReady(ManagerRig &rig, uint32_t limit_ms) {
+    const auto started = getMillis();
+    while (!rig.manager.isOk() && getMillis() - started < limit_ms) {
+        const auto pass = getMillis();
+        rig.poll();
+        TEST_ASSERT_EQUAL_UINT64(pass + 20, getMillis());
+    }
+    TEST_ASSERT_TRUE(rig.manager.isOk());
+}
+
+void checkAscDuringSen66VocReset(bool initial, std::initializer_list<bool> settings,
+                               uint16_t phase_command = Config::SEN66_CMD_STOP) {
+    I2cMock::resetSen6xAscOnDeviceReset();
+    I2cMock::enableSen6xBusyTiming();
+    ManagerRig rig;
+    rig.asc = initial;
+    rig.boot();
+    const auto starts = commandCount(Config::SEN66_CMD_START);
+    const auto resets = commandCount(Config::SEN66_CMD_DEVICE_RESET);
+    const auto phase_count = commandCount(phase_command);
+    TEST_ASSERT_TRUE(rig.manager.resetVocState(rig.storage, Config::SEN66_START_RETRY_MS));
+    const auto began = getMillis();
+    while (commandCount(phase_command) == phase_count && getMillis() - began < 5000) rig.poll();
+    TEST_ASSERT_EQUAL_UINT32(phase_count + 1, commandCount(phase_command));
+    TEST_ASSERT_FALSE(rig.manager.isOk());
+    const auto changed_at = getMillis();
+    for (bool setting : settings) {
+        rig.asc = setting;
+        rig.poll();
+    }
+    const bool after_start = phase_command == Config::SEN66_CMD_START;
+    pollUntilReady(rig, 15000 - (getMillis() - changed_at));
+    if (after_start) {
+        printf("SEN66 ASC after Start: complete in %u ms\n", unsigned(getMillis() - 20 - changed_at));
+    }
+    TEST_ASSERT_EQUAL_UINT16(rig.asc, I2cMock::sen6xAscWord());
+    TEST_ASSERT_EQUAL_UINT32(starts + (after_start ? 2 : 1), commandCount(Config::SEN66_CMD_START));
+    TEST_ASSERT_EQUAL_UINT32(resets + 1, commandCount(Config::SEN66_CMD_DEVICE_RESET));
+    TEST_ASSERT_EQUAL_UINT32(0, I2cMock::sen6xBusyRejections());
+}
+
+void useSen69c(ManagerRig &rig) {
+    I2cMock::resetSen6xAscOnDeviceReset();
+    rig.begin(0, true);
+}
+
+} // namespace
+
+void test_sen66_applies_asc_turned_off_during_voc_reset() {
+    checkAscDuringSen66VocReset(true, {false});
+}
+
+void test_sen66_applies_asc_turned_on_during_voc_reset() {
+    checkAscDuringSen66VocReset(false, {true});
+}
+
+void test_sen66_uses_latest_of_two_asc_updates_before_start() {
+    I2cMock::resetSen6xAscOnDeviceReset();
+    I2cMock::enableSen6xBusyTiming();
+    ManagerRig rig;
+    rig.boot();
+    const auto starts = commandCount(0x0021);
+    TEST_ASSERT_TRUE(rig.manager.resetVocState(rig.storage, Config::SEN66_START_RETRY_MS));
+    rig.run(200);
+    rig.asc = false;
+    const auto changed_at = getMillis();
+    while (I2cMock::sen6xAscWord() != 0 && getMillis() - changed_at < 5000) rig.poll();
+    TEST_ASSERT_EQUAL_UINT16(0, I2cMock::sen6xAscWord());
+    TEST_ASSERT_EQUAL_UINT32(starts, commandCount(0x0021));
+    rig.asc = true;
+    pollUntilReady(rig, 5000);
+    TEST_ASSERT_EQUAL_UINT16(1, I2cMock::sen6xAscWord());
+    TEST_ASSERT_EQUAL_UINT32(starts + 1, commandCount(0x0021));
+    TEST_ASSERT_EQUAL_UINT32(1, commandCount(0xD304));
+    TEST_ASSERT_EQUAL_UINT32(0, I2cMock::sen6xBusyRejections());
+}
+
+void test_sen66_restarts_without_reset_if_asc_changes_after_start_write() {
+    checkAscDuringSen66VocReset(true, {false}, Config::SEN66_CMD_START);
+}
+
+void test_sen69c_uses_latest_asc_during_voc_restart() {
+    ManagerRig rig;
+    useSen69c(rig);
+    pollUntilReady(rig, 12000);
+    setMillis(lastStartWriteMs() + 24000);
+    TEST_ASSERT_TRUE(rig.manager.resetVocState(rig.storage, Config::SEN66_START_RETRY_MS));
+    setMillis(rig.manager.sen66NextRetryMsForTest());
+    const auto resets = commandCount(0xD304);
+    const auto starts = commandCount(0x0021);
+    const auto before = getMillis();
+    while (commandCount(0xD304) == resets && getMillis() - before < 5000) rig.poll();
+    TEST_ASSERT_EQUAL_UINT32(resets + 1, commandCount(0xD304));
+    TEST_ASSERT_FALSE(rig.manager.isOk());
+    rig.asc = false;
+    pollUntilReady(rig, 5000);
+    TEST_ASSERT_EQUAL_UINT16(0, I2cMock::sen6xAscWord());
+    TEST_ASSERT_EQUAL_UINT32(starts + 1, commandCount(0x0021));
+    TEST_ASSERT_EQUAL_UINT32(resets + 1, commandCount(0xD304));
+}
+
+void test_sen69c_applies_asc_changed_at_15_seconds_after_warm_reboot() {
+    boot_reset_reason = ESP_RST_SW;
+    boot_peripherals_cold_start = false;
+    ManagerRig rig;
+    useSen69c(rig);
+    rig.run(15000);
+    TEST_ASSERT_FALSE(rig.manager.isOk());
+    TEST_ASSERT_EQUAL_UINT32(0, commandCount(0x0104));
+    rig.asc = false;
+    pollUntilReady(rig, 35000);
+    TEST_ASSERT_EQUAL_UINT16(0, I2cMock::sen6xAscWord());
+    TEST_ASSERT_EQUAL_UINT32(1, commandCount(0x0021));
+    TEST_ASSERT_EQUAL_UINT32(1, commandCount(0xD304));
+}
+
+void test_sen69c_post_start_asc_waits_for_conditioning_and_avoids_reset() {
+    ManagerRig rig;
+    useSen69c(rig);
+    I2cMock::enableSen6xBusyTiming();
+    while (commandCount(0x0021) == 0 && getMillis() < 12000) rig.poll();
+    TEST_ASSERT_EQUAL_UINT32(1, commandCount(0x0021));
+    TEST_ASSERT_FALSE(rig.manager.isOk());
+    const auto start = lastStartWriteMs();
+    const auto changed_at = getMillis();
+    rig.asc = false;
+    while (getMillis() < start + 24000) rig.poll();
+    TEST_ASSERT_EQUAL_UINT32(0, commandCount(0x0104));
+    pollUntilReady(rig, 5000);
+    printf("SEN69C ASC after Start: complete in %u ms\n", unsigned(getMillis() - 20 - changed_at));
+    TEST_ASSERT_EQUAL_UINT16(0, I2cMock::sen6xAscWord());
+    TEST_ASSERT_EQUAL_UINT32(1, commandCount(0x0104));
+    TEST_ASSERT_EQUAL_UINT32(2, commandCount(0x0021));
+    TEST_ASSERT_EQUAL_UINT32(1, commandCount(0xD304));
+    TEST_ASSERT_EQUAL_UINT32(0, I2cMock::sen6xBusyRejections());
+}
+
+void test_sen6x_uses_asc_selected_before_start() {
+    for (bool sen69c : {false, true}) {
+        I2cMock::reset();
+        setMillis(0);
+        ManagerRig rig;
+        rig.asc = false;
+        rig.begin(0, sen69c);
+        pollUntilReady(rig, 12000);
+        TEST_ASSERT_EQUAL_UINT16(0, I2cMock::sen6xAscWord());
+        TEST_ASSERT_EQUAL_UINT32(1, commandCount(0x0021));
+    }
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_sen66_applies_asc_turned_off_during_voc_reset);
+    RUN_TEST(test_sen66_applies_asc_turned_on_during_voc_reset);
+    RUN_TEST(test_sen66_uses_latest_of_two_asc_updates_before_start);
+    RUN_TEST(test_sen66_restarts_without_reset_if_asc_changes_after_start_write);
+    RUN_TEST(test_sen69c_uses_latest_asc_during_voc_restart);
+    RUN_TEST(test_sen69c_applies_asc_changed_at_15_seconds_after_warm_reboot);
+    RUN_TEST(test_sen69c_post_start_asc_waits_for_conditioning_and_avoids_reset);
+    RUN_TEST(test_sen6x_uses_asc_selected_before_start);
     RUN_TEST(test_sen66_gas_warmup_expires_once_across_millis_wrap);
     RUN_TEST(test_real_sen66_device_reset_clears_co2_smoother_ring);
     RUN_TEST(test_real_sen66_apply_temp_offset_params_includes_base_self_heating);

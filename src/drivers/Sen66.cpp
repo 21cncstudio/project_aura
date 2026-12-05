@@ -678,6 +678,8 @@ void Sen66::beginLateStart(bool asc_enabled) {
     busy_ = true;
     ok_ = false;
     late_start_asc_enabled_ = asc_enabled;
+    late_start_asc_changed_ = false;
+    late_start_asc_reconfigure_ = false;
     late_start_stop_attempt_ = 0;
     late_start_asc_write_attempt_ = 0;
     late_start_asc_verify_attempt_ = 0;
@@ -689,6 +691,11 @@ void Sen66::beginLateStart(bool asc_enabled) {
     if (measurement_state_unknown_) {
         LOGI("SEN66", "forcing idle after warm restart");
     }
+}
+
+void Sen66::setLateStartAsc(bool enabled) {
+    late_start_asc_changed_ |= late_start_asc_enabled_ != enabled;
+    late_start_asc_enabled_ = enabled;
 }
 
 CooperativeStart::Result Sen66::finishLateStart(bool success, uint32_t now_ms) {
@@ -710,6 +717,18 @@ CooperativeStart::Result Sen66::finishLateStart(bool success, uint32_t now_ms) {
     voc_reset_pending_ = false;
     ok_ = true;
     return CooperativeStart::Result::Success;
+}
+
+CooperativeStart::Result Sen66::finishLateAscFailure(uint32_t now_ms) {
+    if (late_start_asc_target_ != late_start_asc_enabled_) {
+        late_start_phase_ = LateStartPhase::AscReadWrite;
+    } else if (control_recovery_pending_ || late_start_asc_changed_) {
+        return finishLateStart(false, now_ms);
+    } else {
+        // Keep the existing fail-open policy for an unchanged boot setting.
+        late_start_phase_ = LateStartPhase::StartWrite;
+    }
+    return CooperativeStart::Result::InProgress;
 }
 
 bool Sen66::readLateWord(uint16_t &value) {
@@ -734,7 +753,7 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
             } else if (late_start_stop_attempt_ < 3U) {
                 late_start_due_ms_ = millis() + Config::SEN66_CMD_DELAY_MS;
                 late_start_phase_ = LateStartPhase::StopRetryWait;
-            } else if (measurement_state_unknown_) {
+            } else if (measurement_state_unknown_ && !late_start_asc_reconfigure_) {
                 LOGW("SEN66", "STOP failed while resyncing state, resetting sensor");
                 late_start_due_ms_ = millis() + Config::SEN66_CMD_DELAY_MS;
                 late_start_phase_ = LateStartPhase::DeviceResetRetryWait;
@@ -751,9 +770,13 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
             if (deadlineReached(now_ms, late_start_due_ms_)) {
                 measuring_ = false;
                 measurement_state_unknown_ = false;
-                late_start_phase_ = voc_reset_pending_
-                    ? LateStartPhase::DeviceResetWrite
-                    : LateStartPhase::TempWrite;
+                if (late_start_asc_reconfigure_) {
+                    late_start_phase_ = LateStartPhase::AscReadWrite;
+                } else {
+                    late_start_phase_ = voc_reset_pending_
+                        ? LateStartPhase::DeviceResetWrite
+                        : LateStartPhase::TempWrite;
+                }
             }
             return CooperativeStart::Result::InProgress;
         case LateStartPhase::StopRetryWait:
@@ -847,7 +870,10 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
             }
             return CooperativeStart::Result::InProgress;
         case LateStartPhase::AscReadWrite:
-            if (late_start_asc_enabled_ && asc_default_known_ && !control_recovery_pending_) {
+            late_start_asc_target_ = late_start_asc_enabled_;
+            late_start_asc_write_attempt_ = 0;
+            late_start_asc_verify_attempt_ = 0;
+            if (late_start_asc_target_ && asc_default_known_ && !control_recovery_pending_) {
                 LOGI("SEN66", "ASC enabled (default after reset)");
                 late_start_phase_ = LateStartPhase::StartWrite;
                 return CooperativeStart::Result::InProgress;
@@ -866,8 +892,8 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
             return CooperativeStart::Result::InProgress;
         case LateStartPhase::AscReadResponse: {
             uint16_t value = 0;
-            if (readLateWord(value) && value == static_cast<uint16_t>(late_start_asc_enabled_)) {
-                LOGI("SEN66", "ASC %s", late_start_asc_enabled_ ? "enabled" : "disabled");
+            if (readLateWord(value) && value == static_cast<uint16_t>(late_start_asc_target_)) {
+                LOGI("SEN66", "ASC %s", late_start_asc_target_ ? "enabled" : "disabled");
                 late_start_phase_ = LateStartPhase::StartWrite;
             } else {
                 late_start_phase_ = LateStartPhase::AscApplyWrite;
@@ -875,8 +901,13 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
             return CooperativeStart::Result::InProgress;
         }
         case LateStartPhase::AscApplyWrite:
+            if (late_start_asc_target_ != late_start_asc_enabled_) {
+                late_start_phase_ = LateStartPhase::AscReadWrite;
+                return CooperativeStart::Result::InProgress;
+            }
+            asc_default_known_ = false;
             if (writeCmdWithWord(Config::SEN66_CMD_ASC,
-                                 late_start_asc_enabled_ ? 1U : 0U)) {
+                                 late_start_asc_target_ ? 1U : 0U)) {
                 late_start_asc_verify_attempt_ = 0;
                 late_start_due_ms_ = millis() + Config::SEN66_ASC_SETTLE_DELAY_MS;
                 late_start_phase_ = LateStartPhase::AscApplySettle;
@@ -913,8 +944,8 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
             return CooperativeStart::Result::InProgress;
         case LateStartPhase::AscVerifyResponse: {
             uint16_t value = 0;
-            if (readLateWord(value) && value == static_cast<uint16_t>(late_start_asc_enabled_)) {
-                LOGI("SEN66", "ASC %s", late_start_asc_enabled_ ? "enabled" : "disabled");
+            if (readLateWord(value) && value == static_cast<uint16_t>(late_start_asc_target_)) {
+                LOGI("SEN66", "ASC %s", late_start_asc_target_ ? "enabled" : "disabled");
                 late_start_phase_ = LateStartPhase::StartWrite;
                 return CooperativeStart::Result::InProgress;
             }
@@ -925,6 +956,10 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
         }
         case LateStartPhase::AscRetryWait:
             if (!deadlineReached(now_ms, late_start_due_ms_)) {
+                return CooperativeStart::Result::InProgress;
+            }
+            if (late_start_asc_target_ != late_start_asc_enabled_) {
+                late_start_phase_ = LateStartPhase::AscReadWrite;
                 return CooperativeStart::Result::InProgress;
             }
             if (late_start_asc_verify_attempt_ < Config::SEN66_ASC_VERIFY_ATTEMPTS &&
@@ -939,7 +974,7 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
                     late_start_phase_ = LateStartPhase::AscApplyWrite;
                 } else {
                     LOGW("SEN66", "ASC set failed (%s)",
-                         late_start_asc_enabled_ ? "enable" : "disable");
+                         late_start_asc_target_ ? "enable" : "disable");
                     late_start_phase_ = LateStartPhase::AscFinalStatusWrite;
                 }
             }
@@ -949,7 +984,7 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
                 return CooperativeStart::Result::InProgress;
             }
             LOGW("SEN66", "ASC set failed (%s)",
-                 late_start_asc_enabled_ ? "enable" : "disable");
+                 late_start_asc_target_ ? "enable" : "disable");
             late_start_phase_ = LateStartPhase::AscFinalStatusWrite;
             return CooperativeStart::Result::InProgress;
         case LateStartPhase::AscFinalStatusWrite:
@@ -958,11 +993,7 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
                                nullptr,
                                0) != ESP_OK) {
                 LOGW("SEN66", "ASC apply detail: status=read-failed");
-                if (control_recovery_pending_) {
-                    return finishLateStart(false, now_ms);
-                }
-                late_start_phase_ = LateStartPhase::StartWrite;
-                return CooperativeStart::Result::InProgress;
+                return finishLateAscFailure(now_ms);
             }
             late_start_due_ms_ = millis() + Config::SEN66_CMD_DELAY_MS;
             late_start_phase_ = LateStartPhase::AscFinalStatusWait;
@@ -989,17 +1020,18 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
                          static_cast<unsigned long>(status));
                 }
             }
-            if (control_recovery_pending_) {
-                return finishLateStart(false, now_ms);
-            }
-            late_start_phase_ = LateStartPhase::StartWrite;
-            return CooperativeStart::Result::InProgress;
+            return finishLateAscFailure(now_ms);
         }
         case LateStartPhase::StartWrite:
+            if (late_start_asc_target_ != late_start_asc_enabled_) {
+                late_start_phase_ = LateStartPhase::AscReadWrite;
+                return CooperativeStart::Result::InProgress;
+            }
+            asc_default_known_ = false;
+            measurement_state_unknown_ = true;
             if (I2C::write_cmd(Config::SEN66_ADDR, Config::SEN66_CMD_START, nullptr, 0) != ESP_OK) {
                 // Delivery is ambiguous after a failed transaction. Preserve
                 // that ambiguity so the bounded outer retry starts with STOP.
-                measurement_state_unknown_ = true;
                 return finishLateStart(false, now_ms);
             }
             last_measurement_start_ms_ = MonotonicClock::millis64();
@@ -1008,6 +1040,13 @@ CooperativeStart::Result Sen66::pollLateStart(uint32_t now_ms) {
             return CooperativeStart::Result::InProgress;
         case LateStartPhase::StartWait:
             if (!deadlineReached(now_ms, late_start_due_ms_)) {
+                return CooperativeStart::Result::InProgress;
+            }
+            if (late_start_asc_target_ != late_start_asc_enabled_) {
+                if (late_start_asc_reconfigure_) return finishLateStart(false, now_ms);
+                late_start_asc_reconfigure_ = true;
+                late_start_stop_attempt_ = 0;
+                late_start_phase_ = LateStartPhase::StopWrite;
                 return CooperativeStart::Result::InProgress;
             }
             return finishLateStart(true, now_ms);

@@ -47,6 +47,7 @@ uint64_t g_sen6x_busy_until = 0;
 uint32_t g_sen6x_busy_rejections = 0;
 std::vector<I2cMock::Sen6xWrite> g_sen6x_writes;
 bool g_track_sen6x_asc_writes = false;
+bool g_reset_sen6x_asc = false;
 uint32_t g_command_advance_ms = 0;
 uint32_t g_transaction_count = 0;
 std::array<uint32_t, 2> g_port_transaction_counts{};
@@ -101,6 +102,7 @@ void reset() {
     g_sen6x_busy_rejections = 0;
     g_sen6x_writes.clear();
     g_track_sen6x_asc_writes = false;
+    g_reset_sen6x_asc = false;
     g_command_advance_ms = 0;
     g_transaction_count = 0;
     g_port_transaction_counts = {};
@@ -258,6 +260,7 @@ void enableSen6xBusyTiming() { g_sen6x_busy_timing = true; }
 uint32_t sen6xBusyRejections() { return g_sen6x_busy_rejections; }
 const std::vector<Sen6xWrite> &sen6xWrites() { return g_sen6x_writes; }
 void trackSen6xAscWrites() { g_track_sen6x_asc_writes = true; }
+void resetSen6xAscOnDeviceReset() { g_reset_sen6x_asc = true; }
 uint16_t sen6xAscWord() {
     const auto &response = device(Sen6xAddress).cmd_reads.at(0x6711);
     return (static_cast<uint16_t>(response[0]) << 8) | response[1];
@@ -364,6 +367,9 @@ esp_err_t i2c_master_cmd_begin(i2c_port_t port, i2c_cmd_handle_t cmd, TickType_t
             cmd->payload.size() == 5) {
             auto &response = state.cmd_reads[sensor_cmd];
             response.assign(cmd->payload.begin() + 2, cmd->payload.end());
+        }
+        if (sen6x && g_reset_sen6x_asc && sensor_cmd == 0xD304) {
+            state.cmd_reads[0x6711] = {0x00, 0x01, 0xB0}; // Enabled, with Sensirion CRC.
         }
     }
     return ESP_OK;

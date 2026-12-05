@@ -95,6 +95,7 @@ bool Sen69c::conditioning() const {
 }
 void Sen69c::beginLateStart(bool asc) {
     asc_ = asc;
+    start_asc_reconfigure_ = false;
     ok_ = false;
     poll_phase_ = PollPhase::Idle;
     co2_ready_ = false;
@@ -130,7 +131,8 @@ CooperativeStart::Result Sen69c::pollLateStart(uint32_t now) {
     case StartPhase::Stop:
         if (!command(Stop)) return finishStart(false);
         measuring_ = false; state_unknown_ = false;
-        due_ms_ = millis() + 1400; start_phase_ = StartPhase::Reset;
+        due_ms_ = millis() + 1400;
+        start_phase_ = start_asc_reconfigure_ ? StartPhase::AscRead : StartPhase::Reset;
         break;
     case StartPhase::Reset:
         if (!command(Reset)) return finishStart(false);
@@ -156,10 +158,12 @@ CooperativeStart::Result Sen69c::pollLateStart(uint32_t now) {
         break;
     case StartPhase::AscReceive:
         if (!receive(words, 1) || words[0] > 1) return finishStart(false);
-        start_phase_ = (words[0] == uint16_t(asc_)) ? StartPhase::Start : StartPhase::AscWrite;
+        start_asc_target_ = asc_;
+        start_phase_ = words[0] == uint16_t(start_asc_target_) ? StartPhase::Start : StartPhase::AscWrite;
         break;
     case StartPhase::AscWrite:
-        words[0] = asc_;
+        start_asc_target_ = asc_;
+        words[0] = start_asc_target_;
         if (!write(Asc, words, 1)) return finishStart(false);
         due_ms_ = millis() + 120; start_phase_ = StartPhase::AscVerify;
         break;
@@ -168,10 +172,19 @@ CooperativeStart::Result Sen69c::pollLateStart(uint32_t now) {
         due_ms_ = millis() + CommandMs; start_phase_ = StartPhase::AscVerifyReceive;
         break;
     case StartPhase::AscVerifyReceive:
-        if (!receive(words, 1) || words[0] != uint16_t(asc_)) return finishStart(false);
+        if (!receive(words, 1) || words[0] > 1) return finishStart(false);
+        if (start_asc_target_ != asc_) {
+            start_phase_ = StartPhase::AscWrite;
+            break;
+        }
+        if (words[0] != uint16_t(start_asc_target_)) return finishStart(false);
         start_phase_ = StartPhase::Start;
         break;
     case StartPhase::Start:
+        if (start_asc_target_ != asc_) {
+            start_phase_ = StartPhase::AscRead;
+            break;
+        }
         state_unknown_ = true; // Even a failed write may have reached the sensor.
         if (!command(Start)) return finishStart(false);
         start_ms_ = MonotonicClock::millis64();
@@ -180,6 +193,14 @@ CooperativeStart::Result Sen69c::pollLateStart(uint32_t now) {
         due_ms_ = millis() + 50; start_phase_ = StartPhase::Started;
         break;
     case StartPhase::Started:
+        if (start_asc_target_ != asc_) {
+            if (start_asc_reconfigure_) return finishStart(false);
+            start_asc_reconfigure_ = true;
+            // The sensor must finish CO2 conditioning before accepting STOP.
+            due_ms_ = static_cast<uint32_t>(start_ms_ + Co2ConditioningMs);
+            start_phase_ = StartPhase::Stop;
+            break;
+        }
         measuring_ = true; state_unknown_ = false; failures_ = 0;
         return finishStart(true);
     default: return finishStart(false);

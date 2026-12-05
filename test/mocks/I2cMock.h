@@ -53,6 +53,7 @@ void enableSen6xBusyTiming();
 uint32_t sen6xBusyRejections();
 const std::vector<Sen6xWrite> &sen6xWrites();
 void trackSen6xAscWrites();
+void resetSen6xAscOnDeviceReset();
 uint16_t sen6xAscWord();
 
 } // namespace I2cMock

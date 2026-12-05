@@ -143,6 +143,8 @@ CooperativeStart::Result Sen6x::pollLateStart(uint32_t now) {
         startDriver();
         break;
     case Phase::Driver: {
+        if (isSen69c()) sen69c_.setLateStartAsc(asc_);
+        else sen66_.setLateStartAsc(asc_);
         const auto result = isSen69c() ? sen69c_.pollLateStart(now) : sen66_.pollLateStart(now);
         if (result != CooperativeStart::Result::InProgress) phase_ = Phase::Idle;
         // UI settings may change while the selected driver is starting.

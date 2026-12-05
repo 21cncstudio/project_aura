@@ -17,6 +17,7 @@ public:
     void saveVocState(StorageManager &storage);
     void clearVocState(StorageManager &storage);
     void beginLateStart(bool asc);
+    void setLateStartAsc(bool asc) { asc_ = asc; }
     CooperativeStart::Result pollLateStart(uint32_t now);
     bool start(bool asc);
     bool stop();
@@ -63,6 +64,8 @@ private:
     bool measuring_ = false;
     bool state_unknown_ = false;
     bool asc_ = true;
+    bool start_asc_target_ = true;
+    bool start_asc_reconfigure_ = false;
     bool voc_valid_ = false;
     bool temperature_applied_ = false;
     bool temperature_dirty_ = false;

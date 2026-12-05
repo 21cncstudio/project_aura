@@ -71,6 +71,7 @@ public:
         state().busy = true;
         state().asc_enabled = asc_enabled;
     }
+    void setLateStartAsc(bool enabled) { state().asc_enabled = enabled; }
     CooperativeStart::Result pollLateStart(uint32_t) {
         if (!state().late_start_active) return CooperativeStart::Result::Idle;
         if (++state().late_start_poll_count < state().late_start_polls_to_complete) {

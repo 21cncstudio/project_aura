@@ -14,6 +14,7 @@ public:
     void clearVocState(StorageManager &storage);
     bool requestSen66VocReset(StorageManager &storage);
     void beginLateStart(bool asc);
+    void setLateStartAsc(bool asc) { asc_ = asc; }
     CooperativeStart::Result pollLateStart(uint32_t now);
     bool start(bool asc);
     bool stop();

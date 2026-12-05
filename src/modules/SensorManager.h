@@ -175,8 +175,8 @@ private:
 
     bool detectPressureSensor();
     bool detectHchoSensor();
-    void startNextLateProbe(uint32_t now_ms, bool co2_asc_enabled);
-    void pollActiveLateProbe(uint32_t now_ms, PollResult &result);
+    void startNextLateProbe(uint32_t now_ms);
+    void pollActiveLateProbe(uint32_t now_ms, bool co2_asc_enabled, PollResult &result);
     void finishPressureLateProbe(bool success, PollResult &result);
     void finishHchoLateProbe(bool success, PollResult &result);
     void finishSen66LateProbe(bool success, PollResult &result);
@@ -213,7 +213,6 @@ private:
     PressureLateStage pressure_late_stage_ = PressureLateStage::Bmp580;
     HchoLateStage hcho_late_stage_ = HchoLateStage::Sfa40;
     bool late_driver_started_ = false;
-    bool late_sen66_asc_enabled_ = true;
     uint8_t late_probe_cursor_ = 0;
     bool initialized_ = false;
     std::atomic<bool> shared_i2c_available_{true};
