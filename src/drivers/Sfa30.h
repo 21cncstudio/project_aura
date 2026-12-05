@@ -39,6 +39,9 @@ public:
     void invalidate();
 
 private:
+    enum class ProbeHistory : uint8_t { Unprobed, NoResponse, Responded };
+    ProbeHistory probe_history_ = ProbeHistory::Unprobed;
+    int64_t late_first_response_ms_ = -1;
     enum class LateStartPhase : uint8_t {
         Idle = 0,
         Ping,

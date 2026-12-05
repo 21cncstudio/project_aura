@@ -394,8 +394,76 @@ void test_real_sfa30_cooperative_warm_stop_failure_preserves_identification() {
     TEST_ASSERT_TRUE(sfa.hasFault());
 }
 
+namespace {
+void checkLateSfa30Warmup(uint64_t first_ack, bool cooperative) {
+    Sfa30 sfa;
+    TEST_ASSERT_TRUE(sfa.begin());
+    TEST_ASSERT_FALSE(sfa.probe());
+    setMillis(first_ack);
+    I2cMock::setDevicePresent(Config::SFA3X_ADDR, true);
+    setValidDeviceMarkingResponse();
+    if (cooperative) {
+        sfa.beginLateStart();
+        auto result = CooperativeStart::Result::InProgress;
+        for (unsigned i = 0; i < 200 && result == CooperativeStart::Result::InProgress; ++i) {
+            result = sfa.pollLateStart(millis());
+            advanceMillis(20);
+        }
+        TEST_ASSERT_EQUAL(int(CooperativeStart::Result::Success), int(result));
+    } else {
+        TEST_ASSERT_TRUE(sfa.probe());
+        advanceMillis(1000);
+        sfa.start(); // This second ACK must not shift the warmup window.
+    }
+    TEST_ASSERT_TRUE(sfa.isOk());
+    TEST_ASSERT_TRUE(sfa.isWarmupActive());
+    setMillis(first_ack + 9999);
+    TEST_ASSERT_TRUE(sfa.isWarmupActive());
+    setMillis(first_ack + 10000);
+    TEST_ASSERT_FALSE(sfa.isWarmupActive());
+    setMillis(first_ack + 10000 + (uint64_t{1} << 32));
+    TEST_ASSERT_FALSE(sfa.isWarmupActive());
+}
+} // namespace
+
+void test_sfa30_late_first_response_starts_warmup_at_10_seconds() {
+    checkLateSfa30Warmup(10000, true);
+}
+
+void test_sfa30_late_first_response_starts_warmup_at_30_seconds_after_warm_reboot() {
+    boot_reset_reason = ESP_RST_SW;
+    boot_peripherals_cold_start = false;
+    boot_peripherals_may_have_lost_power = false;
+    checkLateSfa30Warmup(30000, true);
+}
+
+void test_sfa30_synchronous_retry_counts_warmup_from_first_ack() {
+    checkLateSfa30Warmup(30000, false);
+}
+
+void test_sfa30_first_attempt_retains_boot_warmup_policy() {
+    for (bool warm_reboot : {false, true}) {
+        boot_peripherals_cold_start = !warm_reboot;
+        boot_peripherals_may_have_lost_power = !warm_reboot;
+        setMillis(2000);
+        I2cMock::setDevicePresent(Config::SFA3X_ADDR, true);
+        setValidDeviceMarkingResponse();
+        Sfa30 sfa;
+        TEST_ASSERT_TRUE(sfa.begin());
+        sfa.start();
+        TEST_ASSERT_TRUE(sfa.isOk());
+        TEST_ASSERT_EQUAL(!warm_reboot, sfa.isWarmupActive());
+        setMillis(10000);
+        TEST_ASSERT_FALSE(sfa.isWarmupActive());
+    }
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_sfa30_late_first_response_starts_warmup_at_10_seconds);
+    RUN_TEST(test_sfa30_late_first_response_starts_warmup_at_30_seconds_after_warm_reboot);
+    RUN_TEST(test_sfa30_synchronous_retry_counts_warmup_from_first_ack);
+    RUN_TEST(test_sfa30_first_attempt_retains_boot_warmup_policy);
     RUN_TEST(test_real_sfa30_start_keeps_absent_when_device_does_not_ack);
     RUN_TEST(test_real_sfa30_start_marks_fault_when_present_but_start_fails);
     RUN_TEST(test_real_sfa30_warm_restart_stop_failure_marks_fault_when_device_acks);

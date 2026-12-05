@@ -30,6 +30,8 @@ bool Sfa30::begin() {
     ok_ = true;
     measuring_ = false;
     measurement_state_unknown_ = sfa30StateUnknownAfterBoot();
+    probe_history_ = ProbeHistory::Unprobed;
+    late_first_response_ms_ = -1;
     data_valid_ = false;
     has_new_data_ = false;
     last_hcho_ppb_ = 0.0f;
@@ -199,8 +201,12 @@ CooperativeStart::Result Sfa30::pollLateStart(uint32_t now_ms) {
 }
 
 bool Sfa30::isWarmupActive() const {
+    const auto now = MonotonicClock::millis64();
+    if (late_first_response_ms_ >= 0) {
+        return now - late_first_response_ms_ < Config::SFA30_POWERUP_SUPPRESS_MS;
+    }
     return boot_peripherals_may_have_lost_power &&
-           MonotonicClock::millis64() < Config::SFA30_POWERUP_SUPPRESS_MS;
+           now < Config::SFA30_POWERUP_SUPPRESS_MS;
 }
 
 bool Sfa30::stop() {
@@ -404,8 +410,17 @@ bool Sfa30::ensureIdleBeforeStart() {
 }
 
 bool Sfa30::pingAddress() {
-    return aura_i2c_probe(Config::SENSOR_I2C_PORT, Config::SFA3X_ADDR,
-                          Config::SENSOR_I2C_TIMEOUT_MS) == ESP_OK;
+    const bool responded = aura_i2c_probe(Config::SENSOR_I2C_PORT, Config::SFA3X_ADDR,
+                                         Config::SENSOR_I2C_TIMEOUT_MS) == ESP_OK;
+    if (responded) {
+        if (probe_history_ == ProbeHistory::NoResponse) {
+            late_first_response_ms_ = MonotonicClock::millis64();
+        }
+        probe_history_ = ProbeHistory::Responded;
+    } else if (probe_history_ == ProbeHistory::Unprobed) {
+        probe_history_ = ProbeHistory::NoResponse;
+    }
+    return responded;
 }
 
 bool Sfa30::writeCmd(uint16_t cmd) {
