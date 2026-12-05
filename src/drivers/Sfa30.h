@@ -69,6 +69,8 @@ private:
     bool detectSensor();
     bool readWords(uint16_t cmd, uint16_t *out, size_t words, uint32_t delay_ms);
     bool ensureIdleBeforeStart();
+    bool startMeasurement();
+    bool waitingForFirstSample(int64_t now_ms) const;
     bool pingAddress();
     bool writeCmd(uint16_t cmd);
     bool readBytes(uint8_t *buf, size_t len);
@@ -77,6 +79,9 @@ private:
     bool ok_ = false;
     bool measuring_ = false;
     bool measurement_state_unknown_ = false;
+    int64_t measurement_started_ms_ = 0;
+    bool startup_sample_accepted_ = false;
+    bool startup_zero_seen_ = false;
     bool data_valid_ = false;
     bool has_new_data_ = false;
     float last_hcho_ppb_ = 0.0f;
