@@ -228,6 +228,17 @@ void set_pressure(SensorData &data, float pressure_hpa) {
     data.pressure = pressure_hpa;
 }
 
+void set_gas_indices(SensorData &data, int voc, int nox) {
+    data.voc_valid = true;
+    data.voc_index = voc;
+    data.nox_valid = true;
+    data.nox_index = nox;
+}
+
+void assert_csv_row(const std::string &csv, const char *row) {
+    TEST_ASSERT_TRUE_MESSAGE(csv.find(row) != std::string::npos, csv.c_str());
+}
+
 void downgrade_current_state_to_v1_metric(FakeDailyStorage &storage) {
     constexpr size_t kSnapshotV2Size = 2848U;
     constexpr size_t kSnapshotV2CurrentOffset = 28U;
@@ -1692,6 +1703,175 @@ void test_westward_zone_change_preserves_csv_until_local_date_catches_up() {
     TEST_ASSERT_TRUE(sd.text_files.at(DailyExtremaHistory::kDailyCsvPath) == csv);
 }
 
+void test_daily_extrema_skips_warmup_indices_but_keeps_co2_and_temperature() {
+    FakeDailyStorage storage;
+    DailyExtremaHistory history;
+    history.begin(storage, true);
+    setNowEpoch(local_epoch(2026, 6, 27, 12, 0));
+
+    SensorData data;
+    set_basic_data(data, 1200, 19.0f, 10.0f);
+    set_gas_indices(data, 412, 1);
+    history.update(data, true, getMillis(), true);
+
+    advanceEpoch(300);
+    advanceMillis(300000);
+    set_basic_data(data, 500, 23.0f, 10.0f);
+    set_gas_indices(data, 95, 37);
+    history.update(data, false, getMillis(), true);
+
+    String current_csv;
+    TEST_ASSERT_TRUE(history.currentDayCsv(current_csv));
+    const std::string csv = current_csv.c_str();
+    assert_csv_row(csv, "2026-06-27,co2,ppm,500,12:05:00,1200,12:00:00,2\n");
+    assert_csv_row(csv, "2026-06-27,temperature,C,19.0,12:00:00,23.0,12:05:00,2\n");
+    assert_csv_row(csv, "2026-06-27,voc,idx,95,12:05:00,95,12:05:00,1\n");
+    assert_csv_row(csv, "2026-06-27,nox,idx,37,12:05:00,37,12:05:00,1\n");
+}
+
+void test_daily_extrema_has_no_gas_rows_after_only_warmup_samples() {
+    FakeDailyStorage storage;
+    DailyExtremaHistory history;
+    history.begin(storage, true);
+
+    SensorData data{};
+    set_gas_indices(data, 412, 37);
+    history.update(data, true, getMillis(), true);
+
+    String current_csv;
+    const bool has_rows = history.currentDayCsv(current_csv);
+    TEST_ASSERT_FALSE_MESSAGE(has_rows, current_csv.c_str());
+    TEST_ASSERT_EQUAL_STRING("", current_csv.c_str());
+    TEST_ASSERT_EQUAL_UINT32(0, history.currentSampleCount());
+}
+
+void test_daily_extrema_skips_warmup_after_sensor_restart_midday() {
+    FakeDailyStorage storage;
+    DailyExtremaHistory history;
+    history.begin(storage, true);
+    setNowEpoch(local_epoch(2026, 6, 27, 12, 0));
+
+    SensorData data{};
+    set_gas_indices(data, 100, 50);
+    history.update(data, false, getMillis(), true);
+
+    advanceEpoch(3600);
+    advanceMillis(3600000);
+    set_gas_indices(data, 1, 400);
+    history.update(data, true, getMillis(), true);
+
+    advanceEpoch(300);
+    advanceMillis(300000);
+    set_gas_indices(data, 120, 60);
+    history.update(data, false, getMillis(), true);
+
+    String current_csv;
+    TEST_ASSERT_TRUE(history.currentDayCsv(current_csv));
+    const std::string csv = current_csv.c_str();
+    assert_csv_row(csv, "2026-06-27,voc,idx,100,12:00:00,120,13:05:00,2\n");
+    assert_csv_row(csv, "2026-06-27,nox,idx,50,12:00:00,60,13:05:00,2\n");
+}
+
+void test_daily_extrema_restores_gas_rows_and_skips_warmup_after_reboot() {
+    FakeDailyStorage storage;
+    SensorData data{};
+    String before_reboot;
+    setNowEpoch(local_epoch(2026, 6, 27, 12, 0));
+    {
+        DailyExtremaHistory writer;
+        writer.begin(storage, true);
+        set_gas_indices(data, 100, 50);
+        writer.update(data, false, getMillis(), true);
+        writer.flush();
+        TEST_ASSERT_TRUE(state_snapshot_exists(storage));
+        TEST_ASSERT_TRUE(writer.currentDayCsv(before_reboot));
+    }
+
+    advanceEpoch(3600);
+    setMillis(0);
+    DailyExtremaHistory restored;
+    restored.begin(storage, true);
+    set_gas_indices(data, 412, 1);
+    restored.update(data, true, getMillis(), true);
+
+    String current_csv;
+    TEST_ASSERT_TRUE(restored.currentDayCsv(current_csv));
+    TEST_ASSERT_EQUAL_STRING(before_reboot.c_str(), current_csv.c_str());
+
+    advanceEpoch(300);
+    advanceMillis(300000);
+    set_gas_indices(data, 120, 40);
+    restored.update(data, false, getMillis(), true);
+    TEST_ASSERT_TRUE(restored.currentDayCsv(current_csv));
+    const std::string csv = current_csv.c_str();
+    assert_csv_row(csv, "2026-06-27,voc,idx,100,12:00:00,120,13:05:00,2\n");
+    assert_csv_row(csv, "2026-06-27,nox,idx,40,13:05:00,50,12:00:00,2\n");
+}
+
+void test_daily_extrema_rollover_writes_only_ready_gas_indices() {
+    FakeDailyStorage storage;
+    DailyExtremaHistory history;
+    history.begin(storage, true);
+    setNowEpoch(local_epoch(2026, 6, 27, 23, 58));
+
+    SensorData data{};
+    set_gas_indices(data, 95, 37);
+    history.update(data, false, getMillis(), true);
+
+    advanceEpoch(60);
+    advanceMillis(60000);
+    set_gas_indices(data, 412, 1);
+    history.update(data, true, getMillis(), true);
+
+    advanceEpoch(60);
+    advanceMillis(60000);
+    history.update(data, true, getMillis(), true);
+
+    TEST_ASSERT_EQUAL_UINT32(20260628, history.currentDayKey());
+    const std::string csv = storage.text_files[DailyExtremaHistory::kDailyCsvPath];
+    assert_csv_row(csv, "2026-06-27,voc,idx,95,23:58:00,95,23:58:00,1\n");
+    assert_csv_row(csv, "2026-06-27,nox,idx,37,23:58:00,37,23:58:00,1\n");
+}
+
+void test_daily_extrema_respects_gas_validity_and_independent_warmups() {
+    FakeDailyStorage storage;
+    DailyExtremaHistory history;
+    history.begin(storage, true);
+    setNowEpoch(local_epoch(2026, 6, 27, 12, 0));
+
+    SensorData data{};
+    set_gas_indices(data, 95, 37);
+    history.update(data, false, getMillis(), true);
+
+    advanceEpoch(60);
+    advanceMillis(60000);
+    data = SensorData{};
+    data.co_sensor_present = data.co_valid = true;
+    data.co_ppm = 1.25f;
+    data.hcho_sensor_present = data.hcho_valid = true;
+    data.hcho = 20.5f;
+    data.optional_gas_sensor_present = data.optional_gas_valid = true;
+    data.optional_gas_type = static_cast<uint8_t>(DfrOptionalGasSensor::OptionalGasType::NH3);
+    data.optional_gas_ppm = 2.5f;
+    history.update(data, true, getMillis(), true);
+
+    advanceEpoch(60);
+    advanceMillis(60000);
+    data.voc_index = 412;
+    data.nox_index = 1;
+    data.co_warmup = data.hcho_warmup = data.optional_gas_warmup = true;
+    history.update(data, false, getMillis(), true);
+
+    String current_csv;
+    TEST_ASSERT_TRUE(history.currentDayCsv(current_csv));
+    const std::string csv = current_csv.c_str();
+    assert_csv_row(csv, "2026-06-27,voc,idx,95,12:00:00,95,12:00:00,1\n");
+    assert_csv_row(csv, "2026-06-27,nox,idx,37,12:00:00,37,12:00:00,1\n");
+    assert_csv_row(csv, "2026-06-27,co,ppm,1.25,12:01:00,1.25,12:01:00,1\n");
+    assert_csv_row(csv, "2026-06-27,hcho,ppb,20.5,12:01:00,20.5,12:01:00,1\n");
+    assert_csv_row(csv, "2026-06-27,optional_gas,ppm,2.50,12:01:00,2.50,12:01:00,1\n");
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_westward_zone_change_preserves_csv_until_local_date_catches_up);
@@ -1738,5 +1918,11 @@ int main(int, char **) {
     RUN_TEST(test_daily_extrema_uses_older_snapshot_when_newest_is_corrupt);
     RUN_TEST(test_timezone_form_browsing_keeps_all_samples_and_csv_with_sd);
     RUN_TEST(test_timezone_form_browsing_keeps_all_samples_without_sd);
+    RUN_TEST(test_daily_extrema_skips_warmup_indices_but_keeps_co2_and_temperature);
+    RUN_TEST(test_daily_extrema_has_no_gas_rows_after_only_warmup_samples);
+    RUN_TEST(test_daily_extrema_skips_warmup_after_sensor_restart_midday);
+    RUN_TEST(test_daily_extrema_restores_gas_rows_and_skips_warmup_after_reboot);
+    RUN_TEST(test_daily_extrema_rollover_writes_only_ready_gas_indices);
+    RUN_TEST(test_daily_extrema_respects_gas_validity_and_independent_warmups);
     return UNITY_END();
 }

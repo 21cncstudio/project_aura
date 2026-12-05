@@ -1056,7 +1056,7 @@ void loop()
     // a future sensor sample.
     system_time_trusted = timeManager.isSystemTimeTrusted();
     if (sensor_poll.data_changed) {
-        dailyExtremaHistory.update(currentData, now, system_time_trusted);
+        dailyExtremaHistory.update(currentData, sensorManager.isWarmupActive(), now, system_time_trusted);
     }
     if (!wake_background_paused) {
         dailyExtremaHistory.poll(now);

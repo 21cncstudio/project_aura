@@ -997,6 +997,7 @@ void DailyExtremaHistory::updateOptionalGasMetric(const SensorData &data, uint32
 }
 
 void DailyExtremaHistory::update(const SensorData &data,
+                                 bool gas_warmup,
                                  uint32_t now_ms,
                                  bool system_time_trusted) {
     if (!system_time_trusted) {
@@ -1027,8 +1028,14 @@ void DailyExtremaHistory::update(const SensorData &data,
                  data.co_sensor_present && data.co_valid && !data.co_warmup,
                  data.co_ppm,
                  epoch);
-    updateMetric(ChartsHistory::METRIC_VOC, data.voc_valid, static_cast<float>(data.voc_index), epoch);
-    updateMetric(ChartsHistory::METRIC_NOX, data.nox_valid, static_cast<float>(data.nox_index), epoch);
+    updateMetric(ChartsHistory::METRIC_VOC,
+                 !gas_warmup && data.voc_valid,
+                 static_cast<float>(data.voc_index),
+                 epoch);
+    updateMetric(ChartsHistory::METRIC_NOX,
+                 !gas_warmup && data.nox_valid,
+                 static_cast<float>(data.nox_index),
+                 epoch);
     updateMetric(ChartsHistory::METRIC_HCHO,
                  data.hcho_sensor_present && data.hcho_valid && !data.hcho_warmup,
                  data.hcho,

@@ -36,11 +36,15 @@ public:
     void begin(DailyHistoryStorage &storage, bool initial_units_c);
     void setPreferredUnitsC(bool units_c);
     void update(const SensorData &data,
+                bool gas_warmup,
                 uint32_t now_ms,
                 bool system_time_trusted);
 #ifdef UNIT_TEST
+    void update(const SensorData &data, uint32_t now_ms, bool system_time_trusted) {
+        update(data, false, now_ms, system_time_trusted);
+    }
     void update(const SensorData &data, uint32_t now_ms) {
-        update(data, now_ms, true);
+        update(data, false, now_ms, true);
     }
 #endif
     void poll(uint32_t now_ms);
