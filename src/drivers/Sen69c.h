@@ -51,6 +51,7 @@ private:
     };
     bool readWords(uint16_t command, uint16_t *words, size_t count, uint32_t delay_ms = 20);
     bool applyTemperature();
+    void discardPendingPoll();
     bool startMeasurement();
     bool applyAsc(bool enabled);
     bool conditioning() const;

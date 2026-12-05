@@ -191,10 +191,18 @@ bool Sen69c::start(bool asc) {
     while (isBusy()) { pollLateStart(millis()); delay(1); }
     return ok_;
 }
+void Sen69c::discardPendingPoll() {
+    if (poll_phase_ == PollPhase::Idle) return;
+    const uint32_t now = millis();
+    if (!Sen6xTransport::due(now, due_ms_)) {
+        delay(due_ms_ - now);
+    }
+    poll_phase_ = PollPhase::Idle;
+}
 bool Sen69c::stop() {
     if (isBusy() || conditioning()) return false;
     if (!measuring_ && !state_unknown_) return true;
-    poll_phase_ = PollPhase::Idle;
+    discardPendingPoll();
     if (!Sen6xTransport::command(Stop)) {
         // A failed transfer may still have stopped the device. Request bounded
         // reinitialization through the manager instead of polling a stopped unit.
@@ -249,6 +257,7 @@ bool Sen69c::calibrateFRC(uint16_t reference, bool has_pressure, float pressure,
     if (!ok_ || isBusy() || !measuring_ || MonotonicClock::millis64() - start_ms_ < 180000 ||
         reference < 400 || reference > 5000 || (has_pressure && !std::isfinite(pressure))) return false;
     if (has_pressure) {
+        discardPendingPoll();
         const uint16_t hpa = pressureWord(pressure);
         if (!Sen6xTransport::write(Pressure, &hpa, 1)) return false;
         delay(20);

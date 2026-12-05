@@ -522,6 +522,114 @@ void test_failed_status_clear_keeps_fault_and_does_not_retry_every_poll() {
     TEST_ASSERT_EQUAL(1, I2cMock::sensorCommandCount(0x6B, 0xD210));
     TEST_ASSERT_FALSE(data.co2_valid);
 }
+namespace {
+
+enum class Control { Stop, Asc, Frc, VocReset };
+
+void assertControlsRespectPollTiming(Control control, const char *label) {
+    unsigned successful = 0;
+    unsigned bad_deadlines = 0;
+    unsigned unfinished = 0;
+    unsigned rejections = 0;
+    for (const auto pending : {Sen69c::PollPhase::Status, Sen69c::PollPhase::ClearedStatus,
+                              Sen69c::PollPhase::Ready, Sen69c::PollPhase::Values,
+                              Sen69c::PollPhase::Numbers}) {
+        I2cMock::reset();
+        setMillis(100);
+        I2cMock::setDevicePresent(0x6B, true);
+        I2cMock::enableSen6xBusyTiming();
+        I2cMock::trackSen6xAscWrites();
+        Sen69c sensor;
+        start(sensor);
+        frame();
+        word(0x6707, 0x8000);
+        if (pending == Sen69c::PollPhase::ClearedStatus) {
+            const uint16_t fault[] = {0, 1U << 12};
+            response(0xD206, fault, 2);
+        }
+
+        // Numbers exercises a deadline only one millisecond away across millis() wrap.
+        setMillis(pending == Sen69c::PollPhase::Numbers
+                      ? (uint64_t{1} << 32) - 70
+                      : sensor.start_ms_ + 181000);
+        SensorData data{};
+        for (unsigned step = 0; step < 5; ++step) {
+            bool changed = false;
+            sensor.poll(data, changed);
+            if (sensor.poll_phase_ == pending) break;
+            advanceMillis(20);
+        }
+        TEST_ASSERT_EQUAL(int(pending), int(sensor.poll_phase_));
+        const uint16_t pending_cmd = I2cMock::sen6xWrites().back().command;
+        const uint64_t deadline = MonotonicClock::millis64() + 20;
+        const auto first_control = I2cMock::sen6xWrites().size();
+        if (pending == Sen69c::PollPhase::Numbers) advanceMillis(19);
+
+        uint16_t correction = 0;
+        bool success = false;
+        switch (control) {
+            case Control::Stop: success = sensor.stop(); break;
+            case Control::Asc: success = sensor.setAscEnabled(false); break;
+            case Control::Frc: success = sensor.calibrateFRC(420, true, 1000, correction); break;
+            case Control::VocReset: success = sensor.deviceReset(); break;
+        }
+        successful += success;
+        unfinished += sensor.poll_phase_ != Sen69c::PollPhase::Idle;
+        const auto &writes = I2cMock::sen6xWrites();
+        TEST_ASSERT_TRUE(first_control < writes.size());
+        const uint16_t first_command = control == Control::Frc ? 0x6720 : 0x0104;
+        TEST_ASSERT_EQUAL_HEX16(first_command, writes[first_control].command);
+        bad_deadlines += writes[first_control].at_ms != deadline;
+        rejections += I2cMock::sen6xBusyRejections();
+        printf("SEN69C %s after %04X: busy rejections=%lu\n", label, pending_cmd,
+               static_cast<unsigned long>(I2cMock::sen6xBusyRejections()));
+    }
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0, rejections, "control write hit the busy sensor");
+    TEST_ASSERT_EQUAL_UINT(5, successful);
+    TEST_ASSERT_EQUAL_UINT(0, bad_deadlines);
+    TEST_ASSERT_EQUAL_UINT(0, unfinished);
+}
+
+} // namespace
+
+void test_sen69c_stop_waits_for_every_pending_poll_command() {
+    assertControlsRespectPollTiming(Control::Stop, "Stop");
+}
+
+void test_sen69c_asc_waits_for_every_pending_poll_command() {
+    assertControlsRespectPollTiming(Control::Asc, "ASC");
+}
+
+void test_sen69c_frc_pressure_waits_for_every_pending_poll_command() {
+    assertControlsRespectPollTiming(Control::Frc, "FRC + pressure");
+}
+
+void test_sen69c_voc_reset_waits_for_every_pending_poll_command() {
+    assertControlsRespectPollTiming(Control::VocReset, "VOC reset");
+}
+
+void test_sen69c_busy_timing_at_start_and_during_one_minute_of_polling() {
+    I2cMock::enableSen6xBusyTiming();
+    Sen69c sensor;
+    start(sensor);
+    const auto start_rejections = I2cMock::sen6xBusyRejections();
+    frame();
+    SensorData data{};
+    unsigned samples = 0;
+    for (unsigned i = 0; i < 60; ++i) {
+        advanceMillis(1000);
+        pollFrame(sensor, data);
+        samples += data.pm05_valid;
+    }
+    const auto poll_rejections = I2cMock::sen6xBusyRejections() - start_rejections;
+    printf("SEN69C startup: %u, minute of polls: %u busy rejections\n",
+           unsigned(start_rejections), unsigned(poll_rejections));
+    TEST_ASSERT_EQUAL_UINT(0, start_rejections);
+    TEST_ASSERT_EQUAL_UINT(0, poll_rejections);
+    TEST_ASSERT_EQUAL_UINT(60, samples);
+    TEST_ASSERT_TRUE(data.co2_valid);
+}
+
 int main(int,char**) {
     UNITY_BEGIN();
     RUN_TEST(test_offsets_changed_during_start_apply_before_first_sample);
@@ -561,5 +669,10 @@ int main(int,char**) {
     RUN_TEST(test_voc_identity_mismatch_is_not_restored);
     RUN_TEST(test_factory_reset_discards_sen69c_voc_state_and_atomic_files);
     RUN_TEST(test_safe_factory_reset_does_not_recover_sen69c_voc_backup);
+    RUN_TEST(test_sen69c_stop_waits_for_every_pending_poll_command);
+    RUN_TEST(test_sen69c_asc_waits_for_every_pending_poll_command);
+    RUN_TEST(test_sen69c_frc_pressure_waits_for_every_pending_poll_command);
+    RUN_TEST(test_sen69c_voc_reset_waits_for_every_pending_poll_command);
+    RUN_TEST(test_sen69c_busy_timing_at_start_and_during_one_minute_of_polling);
     return UNITY_END();
 }
