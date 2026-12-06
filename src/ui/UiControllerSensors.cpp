@@ -221,7 +221,7 @@ void UiController::update_co_card(bool co_sensor_present, bool pm1_available) {
     const bool show_warmup = co_sensor_present ? currentData.co_warmup : currentData.pm_warmup;
     const bool co_available = has_valid_co_sensor_data(currentData);
     if (objects.label_co_title) {
-        safe_label_set_text_static(objects.label_co_title, co_sensor_present ? "CO" : "PM1");
+        safe_label_set_text(objects.label_co_title, co_sensor_present ? "CO" : "PM1");
     }
     if (objects.label_co_unit) {
         const lv_font_t *unit_font = &ui_font_jet_reg_14;
@@ -235,7 +235,7 @@ void UiController::update_co_card(bool co_sensor_present, bool pm1_available) {
         if (current_font != unit_font) {
             lv_obj_set_style_text_font(objects.label_co_unit, unit_font, LV_PART_MAIN | LV_STATE_DEFAULT);
         }
-        safe_label_set_text_static(objects.label_co_unit, co_sensor_present ? "ppm" : "ug/m\xC2\xB3");
+        safe_label_set_text(objects.label_co_unit, co_sensor_present ? "ppm" : "ug/m\xC2\xB3");
     }
     set_visible(objects.label_co_warmup, show_warmup);
     set_visible(objects.label_co_value, !show_warmup);
