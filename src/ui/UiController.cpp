@@ -170,6 +170,22 @@ lv_style_t *get_high_co2_background_style() {
     return &style;
 }
 
+void apply_background_alert_style(lv_obj_t *background, lv_style_t *wanted) {
+    constexpr lv_style_selector_t selector = LV_PART_MAIN | LV_STATE_DEFAULT;
+    lv_style_t *poor_gas_style = get_poor_gas_background_style();
+    lv_style_t *high_co2_style = get_high_co2_background_style();
+
+    if (wanted != poor_gas_style) {
+        lv_obj_remove_style(background, poor_gas_style, selector);
+    }
+    if (wanted != high_co2_style) {
+        lv_obj_remove_style(background, high_co2_style, selector);
+    }
+    if (wanted && !lv_obj_get_style_enabled(background, wanted, selector)) {
+        lv_obj_add_style(background, wanted, selector);
+    }
+}
+
 char diag_log_level_char(Logger::Level level) {
     switch (level) {
         case Logger::Error: return 'E';
@@ -2263,15 +2279,13 @@ void UiController::update_main_screen_background_alert() {
         return;
     }
 
-    lv_style_t *poor_gas_style = get_poor_gas_background_style();
-    lv_style_t *high_co2_style = get_high_co2_background_style();
-    lv_obj_remove_style(objects.background_pro, poor_gas_style, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_remove_style(objects.background_pro, high_co2_style, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_style_t *wanted = nullptr;
     if (has_poor_gas_background_alert()) {
-        lv_obj_add_style(objects.background_pro, poor_gas_style, LV_PART_MAIN | LV_STATE_DEFAULT);
+        wanted = get_poor_gas_background_style();
     } else if (has_high_co2_background_alert()) {
-        lv_obj_add_style(objects.background_pro, high_co2_style, LV_PART_MAIN | LV_STATE_DEFAULT);
+        wanted = get_high_co2_background_style();
     }
+    apply_background_alert_style(objects.background_pro, wanted);
 }
 
 void UiController::set_dot_color(lv_obj_t *obj, lv_color_t color) {
