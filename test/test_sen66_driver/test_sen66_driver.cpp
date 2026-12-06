@@ -940,7 +940,17 @@ void test_sen66_voc_reset_keeps_temperature_humidity_and_pm_until_restart() {
             rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
             const auto now = getMillis();
             const auto last_start_ms = lastStartWriteMs();
-            if (last_start_ms >= request_ms) start_ms = last_start_ms;
+            if (last_start_ms >= request_ms && start_ms == 0) {
+                start_ms = last_start_ms;
+                TEST_ASSERT_FALSE_MESSAGE(rig.data.temp_valid, "temperature must clear in the poll that sends START");
+                TEST_ASSERT_FALSE(rig.data.hum_valid);
+                TEST_ASSERT_FALSE(rig.data.pm_valid);
+                TEST_ASSERT_FALSE(rig.data.pm05_valid);
+                TEST_ASSERT_FALSE(rig.data.pm1_valid);
+                TEST_ASSERT_FALSE(rig.data.pm25_valid);
+                TEST_ASSERT_FALSE(rig.data.pm4_valid);
+                TEST_ASSERT_FALSE(rig.data.pm10_valid);
+            }
             if (!environmentValid() && first_invalid_ms == 0) first_invalid_ms = now;
             if (I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_READ_VALUES) > reads_before_reset) {
                 first_frame_ms = now;
