@@ -30,6 +30,10 @@ public:
     uint32_t lastDataMs() const;
     uint32_t pm05LastDataMs() const;
     bool isCo2WarmupActive() const { return isOk() && isSen69c() && sen69c_.isCo2WarmupActive(); }
+    // Temperature and humidity are off after every START until the sensor's
+    // compensation settles; particle readings need their start-up time.
+    bool isClimateSettleActive() const { return startedWithin(Config::SEN6X_CLIMATE_SETTLE_MS); }
+    bool isPmStartupActive() const { return startedWithin(Config::SEN6X_PM_STARTUP_MS); }
     bool isHchoWarmupActive() const { return isSen69c() && (isBusy() || (isOk() && sen69c_.isHchoWarmupActive())); }
     bool hasHchoFault() const { return isSen69c() && !isBusy() && (!identity_valid_ || sen69c_.hasHchoFault()); }
     bool takeHcho(float &value) { return isSen69c() && sen69c_.takeHcho(value); }
@@ -63,4 +67,5 @@ private:
     CooperativeStart::Result identityFailed(const char *message);
     CooperativeStart::Result unsupported(const char *field, const char *value);
     void startDriver();
+    bool startedWithin(uint32_t window_ms) const;
 };

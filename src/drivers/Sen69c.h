@@ -30,6 +30,8 @@ public:
     bool isBusy() const { return start_phase_ != StartPhase::Idle; }
     bool isWarmupActive() const;
     bool isCo2WarmupActive() const;
+    // True while the latest START command is younger than window_ms.
+    bool startedWithin(uint32_t window_ms) const;
     bool isHchoWarmupActive() const;
     bool hasHchoFault() const;
     int acquiredCo2() const { return acquired_co2_; }

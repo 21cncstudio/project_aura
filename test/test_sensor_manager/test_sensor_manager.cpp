@@ -280,6 +280,141 @@ void test_sensor_manager_fresh_samples_are_not_invalidated_when_poll_crosses_mil
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 8.0f, data.hcho);
 }
 
+static void fillSen6xSample(SensorData &sample) {
+    sample.temp_valid = true;
+    sample.temperature = 25.1f; // About 3 C high right after a warm START.
+    sample.hum_valid = true;
+    sample.humidity = 54.0f;
+    sample.co2_valid = true;
+    sample.co2 = 650;
+    sample.voc_valid = true;
+    sample.voc_index = 80;
+    sample.nox_valid = true;
+    sample.nox_index = 12;
+    sample.pm05_valid = true;
+    sample.pm05 = 123.0f;
+    sample.pm1_valid = true;
+    sample.pm1 = 4.0f;
+    sample.pm25_valid = true;
+    sample.pm25 = 5.0f;
+    sample.pm4_valid = true;
+    sample.pm4 = 6.0f;
+    sample.pm10_valid = true;
+    sample.pm10 = 7.0f;
+    sample.pm_valid = true;
+}
+
+void test_sensor_manager_holds_climate_and_particles_after_sen6x_start() {
+    StorageManager storage;
+    storage.begin();
+    PressureHistory history;
+    SensorManager manager;
+    SensorData data;
+    manager.begin(storage, 0.0f, 0.0f);
+
+    auto &sen = Sen66::state();
+    sen.provide_data = true;
+    sen.poll_changed = true;
+    sen.update_last_data_on_poll = true;
+    fillSen6xSample(sen.poll_data);
+
+    // Both holds active: only the gas channels of the sample get through.
+    sen.climate_settle = true;
+    sen.pm_startup = true;
+    setMillis(Config::SEN66_POLL_MS);
+    SensorManager::PollResult result = manager.poll(data, storage, history, true);
+    TEST_ASSERT_TRUE(result.data_changed);
+    TEST_ASSERT_FALSE(data.temp_valid);
+    TEST_ASSERT_FALSE(data.hum_valid);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, data.temperature);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, data.humidity);
+    TEST_ASSERT_FALSE(data.pm_valid);
+    TEST_ASSERT_FALSE(data.pm05_valid);
+    TEST_ASSERT_FALSE(data.pm1_valid);
+    TEST_ASSERT_FALSE(data.pm25_valid);
+    TEST_ASSERT_FALSE(data.pm4_valid);
+    TEST_ASSERT_FALSE(data.pm10_valid);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, data.pm25);
+    TEST_ASSERT_TRUE(data.co2_valid);
+    TEST_ASSERT_EQUAL(650, data.co2);
+    TEST_ASSERT_TRUE(data.voc_valid);
+    TEST_ASSERT_TRUE(data.nox_valid);
+    // History consumers must see the same held state, not the raw sample.
+    TEST_ASSERT_FALSE(result.history_data.temp_valid);
+    TEST_ASSERT_FALSE(result.history_data.hum_valid);
+    TEST_ASSERT_FALSE(result.history_data.pm25_valid);
+    TEST_ASSERT_TRUE(result.history_data.co2_valid);
+
+    // Particle start-up over, climate still settling.
+    sen.pm_startup = false;
+    advanceMillis(Config::SEN66_POLL_MS);
+    result = manager.poll(data, storage, history, true);
+    TEST_ASSERT_TRUE(data.pm_valid);
+    TEST_ASSERT_TRUE(data.pm05_valid);
+    TEST_ASSERT_TRUE(data.pm25_valid);
+    TEST_ASSERT_EQUAL_FLOAT(5.0f, data.pm25);
+    TEST_ASSERT_FALSE(data.temp_valid);
+    TEST_ASSERT_FALSE(data.hum_valid);
+    TEST_ASSERT_FALSE(result.history_data.temp_valid);
+    TEST_ASSERT_TRUE(result.history_data.pm25_valid);
+
+    // Settled: the next sample is published unchanged.
+    sen.climate_settle = false;
+    sen.poll_data.temperature = 22.2f;
+    sen.poll_data.humidity = 64.0f;
+    advanceMillis(Config::SEN66_POLL_MS);
+    result = manager.poll(data, storage, history, true);
+    TEST_ASSERT_TRUE(result.data_changed);
+    TEST_ASSERT_TRUE(data.temp_valid);
+    TEST_ASSERT_TRUE(data.hum_valid);
+    TEST_ASSERT_EQUAL_FLOAT(22.2f, data.temperature);
+    TEST_ASSERT_EQUAL_FLOAT(64.0f, data.humidity);
+    TEST_ASSERT_TRUE(result.history_data.temp_valid);
+    TEST_ASSERT_EQUAL_FLOAT(22.2f, result.history_data.temperature);
+}
+
+void test_sensor_manager_sen6x_restart_hold_removes_previous_climate_values() {
+    StorageManager storage;
+    storage.begin();
+    PressureHistory history;
+    SensorManager manager;
+    SensorData data;
+    manager.begin(storage, 0.0f, 0.0f);
+
+    auto &sen = Sen66::state();
+    sen.provide_data = true;
+    sen.poll_changed = true;
+    sen.update_last_data_on_poll = true;
+    fillSen6xSample(sen.poll_data);
+    sen.poll_data.temperature = 22.2f;
+    sen.poll_data.humidity = 64.0f;
+
+    setMillis(Config::SEN66_POLL_MS);
+    manager.poll(data, storage, history, true);
+    TEST_ASSERT_TRUE(data.temp_valid);
+    TEST_ASSERT_TRUE(data.pm_valid);
+
+    // A runtime restart (ASC change, CO2 calibration, VOC reset) re-arms the
+    // hold; the settled values from before the restart must not stay on show
+    // next to a sensor that is reporting shifted ones.
+    sen.climate_settle = true;
+    sen.pm_startup = true;
+    sen.provide_data = false; // No new sample has arrived yet.
+    sen.poll_changed = false;
+    advanceMillis(20);
+    const SensorManager::PollResult result = manager.poll(data, storage, history, true);
+    TEST_ASSERT_TRUE(result.data_changed);
+    TEST_ASSERT_FALSE(data.temp_valid);
+    TEST_ASSERT_FALSE(data.hum_valid);
+    TEST_ASSERT_FALSE(data.pm_valid);
+    TEST_ASSERT_TRUE(data.co2_valid);
+
+    // Nothing left to clear: an idle pass must not report a change.
+    advanceMillis(20);
+    const SensorManager::PollResult idle = manager.poll(data, storage, history, true);
+    TEST_ASSERT_FALSE(idle.data_changed);
+}
+
 void test_sensor_manager_before_begin_suppresses_poll_and_public_operations() {
     StorageManager storage;
     storage.begin();
@@ -1739,6 +1874,8 @@ int main(int, char **) {
     RUN_TEST(test_sensor_manager_warmup_change);
     RUN_TEST(test_sensor_manager_stale_preserves_other_sensor_data);
     RUN_TEST(test_sensor_manager_fresh_samples_are_not_invalidated_when_poll_crosses_millis_tick);
+    RUN_TEST(test_sensor_manager_holds_climate_and_particles_after_sen6x_start);
+    RUN_TEST(test_sensor_manager_sen6x_restart_hold_removes_previous_climate_values);
     RUN_TEST(test_sensor_manager_before_begin_suppresses_poll_and_public_operations);
     RUN_TEST(test_sensor_manager_shared_i2c_gate_blocks_runtime_driver_paths);
     RUN_TEST(test_sensor_manager_begin_is_only_path_that_reopens_shared_i2c_gate);

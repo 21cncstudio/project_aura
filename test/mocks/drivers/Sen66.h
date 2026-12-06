@@ -9,6 +9,8 @@ struct Sen66TestState {
     bool ok = true;
     bool busy = false;
     bool warmup = false;
+    bool climate_settle = false;
+    bool pm_startup = false;
     bool provide_data = false;
     bool poll_changed = false;
     bool update_last_data_on_poll = false;
@@ -122,6 +124,9 @@ public:
     bool isBusy() const { return state().busy; }
     bool isMeasuring() const { return true; }
     bool isWarmupActive() const { return state().warmup; }
+    // Used by the real Sen6x facade in the SEN69C suite; the manager fixture
+    // answers the two hold questions itself.
+    bool startedWithin(uint32_t) const { return state().climate_settle; }
     int acquiredCo2() const { return state().poll_data.co2; }
     uint32_t lastDataMs() const { return state().last_data_ms; }
 };

@@ -38,6 +38,8 @@ public:
     const char *label() const { return isSen69c() ? "SEN69C" : "SEN66"; }
     const char *serial() const { return "test-serial"; }
     bool isCo2WarmupActive() const { return isSen69c() && co2Warmup(); }
+    bool isClimateSettleActive() const { return state().climate_settle; }
+    bool isPmStartupActive() const { return state().pm_startup; }
     bool isHchoWarmupActive() const { return isSen69c() && state().poll_data.hcho_warmup; }
     bool hasHchoFault() const { return isSen69c() && !state().ok; }
     bool takeHcho(float &v) {

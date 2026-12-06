@@ -350,6 +350,39 @@ bool invalidate_sen66_fields(SensorData &data) {
     return changed;
 }
 
+// Keep back the SEN6x readings that are not yet trustworthy after a START.
+// They become "no value" for every consumer, exactly as before the first
+// sample of a boot, so nothing downstream needs to know about the hold.
+bool hold_sen6x_startup_fields(SensorData &data, bool climate_settling, bool pm_starting) {
+    bool changed = false;
+
+    auto clear_float = [&](bool &valid, float &value) {
+        if (valid || value != 0.0f) {
+            valid = false;
+            value = 0.0f;
+            changed = true;
+        }
+    };
+
+    if (climate_settling) {
+        clear_float(data.temp_valid, data.temperature);
+        clear_float(data.hum_valid, data.humidity);
+    }
+    if (pm_starting) {
+        clear_float(data.pm05_valid, data.pm05);
+        clear_float(data.pm1_valid, data.pm1);
+        clear_float(data.pm25_valid, data.pm25);
+        clear_float(data.pm4_valid, data.pm4);
+        clear_float(data.pm10_valid, data.pm10);
+        if (data.pm_valid) {
+            data.pm_valid = false;
+            changed = true;
+        }
+    }
+
+    return changed;
+}
+
 enum class AlertBand : uint8_t {
     Unknown = 0xFF,
     Good = 0,
@@ -812,6 +845,11 @@ SensorManager::PollResult SensorManager::poll(SensorData &data,
     if (co2_warmup && data.co2_valid) {
         data.co2_valid = false;
         data.co2 = 0;
+        result.data_changed = true;
+    }
+    if (hold_sen6x_startup_fields(data,
+                                  sen6x_.isClimateSettleActive(),
+                                  sen6x_.isPmStartupActive())) {
         result.data_changed = true;
     }
 

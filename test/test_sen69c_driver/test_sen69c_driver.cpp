@@ -290,6 +290,39 @@ void test_sen69c_continuous_samples_survive_millis_wrap() {
     }
 }
 
+void test_sen69c_start_hold_follows_each_start_and_ignores_millis_wrap() {
+    identity(); word(0x6711, 1);
+    setMillis((uint64_t{1} << 32) - 10000); // Both windows cross the 32-bit wrap.
+    RealSen6x sensor; sensor.begin();
+    TEST_ASSERT_FALSE_MESSAGE(sensor.isClimateSettleActive(), "no hold before the first START");
+    TEST_ASSERT_FALSE(sensor.isPmStartupActive());
+    sensor.beginLateStart(true);
+    for (unsigned i = 0; i < 300 && sensor.isBusy(); ++i) {
+        sensor.pollLateStart(millis()); advanceMillis(20);
+    }
+    TEST_ASSERT_TRUE(sensor.isOk()); TEST_ASSERT_TRUE(sensor.isSen69c());
+    const uint64_t started = static_cast<uint64_t>(sensor.sen69c_.start_ms_);
+    TEST_ASSERT_TRUE(sensor.isPmStartupActive()); TEST_ASSERT_TRUE(sensor.isClimateSettleActive());
+    setMillis(started + Config::SEN6X_PM_STARTUP_MS - 1);
+    TEST_ASSERT_TRUE(sensor.isPmStartupActive());
+    setMillis(started + Config::SEN6X_PM_STARTUP_MS);
+    TEST_ASSERT_FALSE(sensor.isPmStartupActive()); TEST_ASSERT_TRUE(sensor.isClimateSettleActive());
+    setMillis(started + Config::SEN6X_CLIMATE_SETTLE_MS - 1);
+    TEST_ASSERT_TRUE(sensor.isClimateSettleActive());
+    setMillis(started + Config::SEN6X_CLIMATE_SETTLE_MS);
+    TEST_ASSERT_FALSE(sensor.isClimateSettleActive());
+    setMillis(started + (uint64_t{1} << 32) + 1000);
+    TEST_ASSERT_FALSE_MESSAGE(sensor.isClimateSettleActive(),
+                              "a finished hold came back after the 32-bit clock wrapped");
+    TEST_ASSERT_FALSE(sensor.isPmStartupActive());
+
+    TEST_ASSERT_TRUE(sensor.sen69c_.stop());
+    TEST_ASSERT_FALSE_MESSAGE(sensor.isClimateSettleActive(), "a stopped sensor delivers nothing to hold");
+    TEST_ASSERT_TRUE(sensor.sen69c_.startMeasurement());
+    TEST_ASSERT_TRUE_MESSAGE(sensor.isClimateSettleActive(), "every START begins a new hold");
+    TEST_ASSERT_TRUE(sensor.isPmStartupActive());
+}
+
 void test_missing_measurements_do_not_show_warmup_forever() {
     Sen69c sensor; start(sensor); setMillis(sensor.start_ms_+63000);
     TEST_ASSERT_FALSE(sensor.isCo2WarmupActive()); TEST_ASSERT_FALSE(sensor.isHchoWarmupActive());
@@ -724,6 +757,7 @@ int main(int,char**) {
     RUN_TEST(test_co2_signed_invalid_marker_does_not_become_32767ppm);
     RUN_TEST(test_co2_and_hcho_warmup_are_independent);
     RUN_TEST(test_sen69c_continuous_samples_survive_millis_wrap);
+    RUN_TEST(test_sen69c_start_hold_follows_each_start_and_ignores_millis_wrap);
     RUN_TEST(test_missing_measurements_do_not_show_warmup_forever);
     RUN_TEST(test_bad_measurement_crc_preserves_last_sample);
     RUN_TEST(test_co2_error_bit_12_does_not_invalidate_healthy_hcho);

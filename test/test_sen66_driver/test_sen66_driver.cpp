@@ -101,6 +101,12 @@ struct ManagerRig {
         TEST_ASSERT_TRUE(manager.isOk());
         TEST_ASSERT_TRUE(data.co2_valid);
     }
+    // Step past the hold on temperature, humidity and particles that follows
+    // every START, then take one frame.
+    void settle() {
+        advanceMillis(Config::SEN6X_CLIMATE_SETTLE_MS);
+        poll();
+    }
 };
 
 constexpr uint8_t saved_voc[] = {1, 2, 3, 4, 5, 6, 7, 8};
@@ -120,7 +126,8 @@ void assertManagerRecovers(ManagerRig &rig) {
     rig.run(8000);
     TEST_ASSERT_TRUE_MESSAGE(rig.manager.isOk(), "manager completed bounded reinitialization");
     TEST_ASSERT_TRUE(rig.data.co2_valid);
-    TEST_ASSERT_TRUE(rig.data.temp_valid);
+    TEST_ASSERT_FALSE_MESSAGE(rig.data.temp_valid,
+                              "temperature is held back after the recovery START");
     TEST_ASSERT_TRUE(first_recovery_write < I2cMock::sen6xWrites().size());
     TEST_ASSERT_EQUAL_HEX16(Config::SEN66_CMD_STOP,
                             I2cMock::sen6xWrites()[first_recovery_write].command);
@@ -513,7 +520,10 @@ void test_sen66_failed_frc_write_restarts_and_publishes_samples() {
     rig.data = {};
     rig.run(5000);
     TEST_ASSERT_TRUE(rig.data.co2_valid);
+    TEST_ASSERT_FALSE_MESSAGE(rig.data.temp_valid, "temperature is held back after the restart");
+    rig.settle();
     TEST_ASSERT_TRUE(rig.data.temp_valid);
+    TEST_ASSERT_TRUE(rig.data.pm_valid);
 }
 
 void test_sen66_failed_frc_and_restart_reinitialize_from_stop() {
@@ -696,9 +706,12 @@ void test_sen66_frc_ffff_is_rejected_and_measurements_resume() {
     rig.data = {};
     rig.run(5000);
     TEST_ASSERT_TRUE(rig.data.co2_valid);
-    TEST_ASSERT_TRUE(rig.data.temp_valid);
+    TEST_ASSERT_FALSE_MESSAGE(rig.data.temp_valid, "temperature is held back after the restart");
     TEST_ASSERT_TRUE(rig.data.voc_valid);
     TEST_ASSERT_TRUE(rig.data.nox_valid);
+    rig.settle();
+    TEST_ASSERT_TRUE(rig.data.temp_valid);
+    TEST_ASSERT_TRUE(rig.data.hum_valid);
 }
 
 void test_sen66_voc_reset_is_cooperative_and_waits_for_stop() {
@@ -891,13 +904,13 @@ void test_sen66_voc_reset_refuses_busy_or_unhealthy_driver() {
     rejectWithoutSideEffects(0);
 }
 
-void test_sen66_voc_reset_keeps_temperature_humidity_and_pm_until_first_frame() {
+void test_sen66_voc_reset_keeps_temperature_humidity_and_pm_until_restart() {
     for (const uint32_t phase_ms : {0U, 300U, 600U, 900U}) {
         setUp();
         I2cMock::enableSen6xBusyTiming();
         ManagerRig rig;
         rig.boot();
-        advanceMillis(1000);
+        advanceMillis(Config::SEN6X_CLIMATE_SETTLE_MS);
         const auto reads_before_poll = I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_READ_VALUES);
         rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
         const auto reads_before_reset = I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_READ_VALUES);
@@ -949,11 +962,20 @@ void test_sen66_voc_reset_keeps_temperature_humidity_and_pm_until_first_frame() 
                static_cast<unsigned long long>(start_ms - request_ms),
                unsigned(first_frame_ms - request_ms),
                unsigned(first_invalid_ms ? first_invalid_ms - request_ms : 0));
-        TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, first_invalid_ms,
-                                         "temperature, humidity and PM must stay valid throughout reset");
+        // The values from before the reset stay on show while the sensor is
+        // stopped, reset and configured; the new START then holds them back.
+        TEST_ASSERT_TRUE_MESSAGE(first_invalid_ms != 0,
+                                 "the restart must hold temperature, humidity and PM back");
+        TEST_ASSERT_TRUE_MESSAGE(first_invalid_ms >= start_ms,
+                                 "temperature, humidity and PM must stay valid until the restart");
+        TEST_ASSERT_FALSE(environmentValid());
+        TEST_ASSERT_TRUE(rig.data.co2_valid);
         TEST_ASSERT_TRUE(rig.data.voc_valid);
         TEST_ASSERT_TRUE(rig.data.nox_valid);
         TEST_ASSERT_EQUAL_UINT32(0, I2cMock::sen6xBusyRejections());
+        setWord(Config::SEN66_CMD_DATA_READY, 1);
+        rig.settle();
+        TEST_ASSERT_TRUE_MESSAGE(environmentValid(), "values return once the sensor has settled");
     }
 }
 
@@ -986,6 +1008,7 @@ void test_sen66_busy_timing_during_start_poll_and_live_controls() {
 void test_sen66_humidity_offset_preserves_validity_only_for_in_range_raw_values() {
     ManagerRig rig;
     rig.boot(10);
+    rig.settle();
     setMeasurements(9500);
     rig.run(2000);
     TEST_ASSERT_TRUE_MESSAGE(rig.data.hum_valid, "95% RH plus 10% must stay valid");
@@ -1239,7 +1262,7 @@ bool environmentValid(const SensorData &data) {
 struct VocResetTiming {
     uint32_t frame_delay_ms;
     uint32_t maximum_age_ms;
-    bool hid_environment;
+    bool hid_environment; // Before the restart; afterwards the hold applies.
 };
 
 VocResetTiming measureVocReset(bool asc, uint32_t press_phase, uint32_t pass_ms) {
@@ -1249,7 +1272,7 @@ VocResetTiming measureVocReset(bool asc, uint32_t press_phase, uint32_t pass_ms)
     ManagerRig rig;
     rig.asc = asc;
     rig.boot();
-    advanceMillis(1000);
+    advanceMillis(Config::SEN6X_CLIMATE_SETTLE_MS);
     const auto previous_frame = getMillis();
     auto reads = commandCount(Config::SEN66_CMD_READ_VALUES);
     rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
@@ -1267,9 +1290,12 @@ VocResetTiming measureVocReset(bool asc, uint32_t press_phase, uint32_t pass_ms)
             setWord(Config::SEN66_CMD_DATA_READY, 1);
         }
         rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
-        hid_environment |= !environmentValid(rig.data);
+        if (lastStartWriteMs() == previous_start) hid_environment |= !environmentValid(rig.data);
         if (commandCount(Config::SEN66_CMD_READ_VALUES) > reads) {
             TEST_ASSERT_EQUAL_UINT32(0, I2cMock::sen6xBusyRejections());
+            TEST_ASSERT_FALSE_MESSAGE(environmentValid(rig.data),
+                                      "the first frame after a restart is held back");
+            TEST_ASSERT_TRUE(rig.data.co2_valid);
             return {uint32_t(getMillis() - pressed), uint32_t(getMillis() - previous_frame), hid_environment};
         }
         advanceMillis(pass_ms);
@@ -1360,11 +1386,115 @@ void test_sen66_first_ready_poll_is_1150ms_after_frc_and_asc() {
     checkFirstReadyPoll(sensor);
 }
 
+void test_sen66_start_hold_follows_each_start_and_ignores_millis_wrap() {
+    I2cMock::setDevicePresent(addr, true);
+    I2cMock::trackSen6xAscWrites();
+    setMeasurements();
+    setWord(Config::SEN66_CMD_ASC, 1);
+    RealSen66 sensor;
+    sensor.begin();
+    TEST_ASSERT_FALSE_MESSAGE(sensor.startedWithin(Config::SEN6X_CLIMATE_SETTLE_MS),
+                              "no hold before the first START");
+
+    // Both windows cross the wrap of the 32-bit millisecond clock.
+    setMillis((uint64_t{1} << 32) - 10000);
+    TEST_ASSERT_TRUE(sensor.start(true));
+    const uint64_t started = static_cast<uint64_t>(sensor.last_measurement_start_ms_);
+    TEST_ASSERT_TRUE(sensor.startedWithin(Config::SEN6X_PM_STARTUP_MS));
+    TEST_ASSERT_TRUE(sensor.startedWithin(Config::SEN6X_CLIMATE_SETTLE_MS));
+    setMillis(started + Config::SEN6X_PM_STARTUP_MS - 1);
+    TEST_ASSERT_TRUE(sensor.startedWithin(Config::SEN6X_PM_STARTUP_MS));
+    setMillis(started + Config::SEN6X_PM_STARTUP_MS);
+    TEST_ASSERT_FALSE(sensor.startedWithin(Config::SEN6X_PM_STARTUP_MS));
+    TEST_ASSERT_TRUE(sensor.startedWithin(Config::SEN6X_CLIMATE_SETTLE_MS));
+    setMillis(started + Config::SEN6X_CLIMATE_SETTLE_MS - 1);
+    TEST_ASSERT_TRUE(sensor.startedWithin(Config::SEN6X_CLIMATE_SETTLE_MS));
+    setMillis(started + Config::SEN6X_CLIMATE_SETTLE_MS);
+    TEST_ASSERT_FALSE(sensor.startedWithin(Config::SEN6X_CLIMATE_SETTLE_MS));
+
+    // 49.7 days later the 32-bit clock reads the same again.
+    setMillis(started + (uint64_t{1} << 32) + 1000);
+    TEST_ASSERT_FALSE_MESSAGE(sensor.startedWithin(Config::SEN6X_CLIMATE_SETTLE_MS),
+                              "a finished hold came back after the 32-bit clock wrapped");
+    TEST_ASSERT_FALSE(sensor.startedWithin(Config::SEN6X_PM_STARTUP_MS));
+
+    // An ASC change restarts the measurement without a reset; the sensor's
+    // compensation starts over, and so does the hold.
+    const auto starts_before = I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_START);
+    TEST_ASSERT_TRUE(sensor.setAscEnabled(false));
+    TEST_ASSERT_EQUAL_UINT32(starts_before + 1,
+                             I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_START));
+    TEST_ASSERT_EQUAL_UINT32(0, I2cMock::sensorCommandCount(addr, Config::SEN66_CMD_DEVICE_RESET));
+    TEST_ASSERT_TRUE(sensor.startedWithin(Config::SEN6X_PM_STARTUP_MS));
+    TEST_ASSERT_TRUE(sensor.startedWithin(Config::SEN6X_CLIMATE_SETTLE_MS));
+
+    TEST_ASSERT_TRUE(sensor.stop());
+    TEST_ASSERT_FALSE_MESSAGE(sensor.startedWithin(Config::SEN6X_CLIMATE_SETTLE_MS),
+                              "a stopped sensor delivers nothing to hold");
+}
+
+void test_sen66_manager_holds_climate_and_particles_after_boot_and_after_restart() {
+    ManagerRig rig;
+    rig.boot(); // Five seconds of frames after the first START.
+    const auto boot_start = lastStartWriteMs();
+    TEST_ASSERT_TRUE(boot_start > 0);
+    TEST_ASSERT_TRUE(rig.data.co2_valid);
+    TEST_ASSERT_FALSE_MESSAGE(rig.data.temp_valid, "temperature five seconds after START");
+    TEST_ASSERT_FALSE_MESSAGE(rig.data.hum_valid, "humidity five seconds after START");
+    TEST_ASSERT_FALSE_MESSAGE(rig.data.pm_valid, "particles five seconds after START");
+    TEST_ASSERT_FALSE(rig.data.pm05_valid);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, rig.data.temperature);
+
+    // Particles come back after their start-up time, climate stays held.
+    setMillis(boot_start + Config::SEN6X_PM_STARTUP_MS - 100);
+    rig.run(60);
+    TEST_ASSERT_FALSE_MESSAGE(rig.data.pm_valid, "particles just before 30 s");
+    setMillis(boot_start + Config::SEN6X_PM_STARTUP_MS);
+    rig.run(1100); // At least one fresh frame.
+    TEST_ASSERT_TRUE_MESSAGE(rig.data.pm_valid, "particles after 30 s");
+    TEST_ASSERT_TRUE(rig.data.pm05_valid);
+    TEST_ASSERT_TRUE(rig.data.pm25_valid);
+    TEST_ASSERT_EQUAL_FLOAT(2.0f, rig.data.pm25);
+    TEST_ASSERT_FALSE_MESSAGE(rig.data.temp_valid, "temperature at 31 s");
+    TEST_ASSERT_FALSE(rig.data.hum_valid);
+
+    setMillis(boot_start + Config::SEN6X_CLIMATE_SETTLE_MS - 100);
+    rig.run(60);
+    TEST_ASSERT_FALSE_MESSAGE(rig.data.temp_valid, "temperature just before 120 s");
+    TEST_ASSERT_FALSE(rig.data.hum_valid);
+    setMillis(boot_start + Config::SEN6X_CLIMATE_SETTLE_MS);
+    rig.run(1100);
+    TEST_ASSERT_TRUE_MESSAGE(rig.data.temp_valid, "temperature after 120 s");
+    TEST_ASSERT_TRUE(rig.data.hum_valid);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 24.0f, rig.data.temperature);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 50.0f, rig.data.humidity);
+
+    // A runtime restart (here an ASC change: STOP, ASC, START, no reset)
+    // puts the sensor back into the same transient.
+    TEST_ASSERT_TRUE(rig.manager.setAscEnabled(false));
+    rig.asc = false;
+    const auto restart = lastStartWriteMs();
+    TEST_ASSERT_TRUE(restart > boot_start);
+    rig.run(3000);
+    TEST_ASSERT_TRUE(rig.manager.isOk());
+    TEST_ASSERT_TRUE(rig.data.co2_valid);
+    TEST_ASSERT_FALSE_MESSAGE(rig.data.temp_valid, "temperature after a runtime restart");
+    TEST_ASSERT_FALSE(rig.data.hum_valid);
+    TEST_ASSERT_FALSE(rig.data.pm_valid);
+    setMillis(restart + Config::SEN6X_CLIMATE_SETTLE_MS);
+    rig.run(1100);
+    TEST_ASSERT_TRUE(rig.data.temp_valid);
+    TEST_ASSERT_TRUE(rig.data.hum_valid);
+    TEST_ASSERT_TRUE(rig.data.pm_valid);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_sen66_voc_reset_leaves_half_a_second_of_staleness_margin);
     RUN_TEST(test_sen66_first_ready_poll_is_1150ms_after_cooperative_start);
     RUN_TEST(test_sen66_first_ready_poll_is_1150ms_after_frc_and_asc);
+    RUN_TEST(test_sen66_start_hold_follows_each_start_and_ignores_millis_wrap);
+    RUN_TEST(test_sen66_manager_holds_climate_and_particles_after_boot_and_after_restart);
     RUN_TEST(test_sen66_frc_pressure_failure_keeps_measurement_running);
     RUN_TEST(test_sen66_resends_pressure_after_cooperative_device_reset);
     RUN_TEST(test_sen66_resends_pressure_after_direct_device_reset);
@@ -1401,7 +1531,7 @@ int main(int, char **) {
     RUN_TEST(test_sen66_voc_reset_retries_after_start_nack);
     RUN_TEST(test_sen66_voc_reset_disconnected_sensor_exhausts_stop_retries);
     RUN_TEST(test_sen66_voc_reset_refuses_busy_or_unhealthy_driver);
-    RUN_TEST(test_sen66_voc_reset_keeps_temperature_humidity_and_pm_until_first_frame);
+    RUN_TEST(test_sen66_voc_reset_keeps_temperature_humidity_and_pm_until_restart);
     RUN_TEST(test_sen66_busy_timing_during_start_poll_and_live_controls);
     RUN_TEST(test_sen66_humidity_offset_preserves_validity_only_for_in_range_raw_values);
     return UNITY_END();

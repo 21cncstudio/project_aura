@@ -307,6 +307,10 @@ bool Sen69c::isCo2WarmupActive() const {
     return ok_ && measuring_ && !(status_ & (Co2Error|FanError)) && failures_ == 0 &&
            !co2_ready_ && MonotonicClock::millis64() - start_ms_ < Co2ConditioningMs + 2000;
 }
+bool Sen69c::startedWithin(uint32_t window_ms) const {
+    return ok_ && measuring_ &&
+           MonotonicClock::millis64() - start_ms_ < static_cast<int64_t>(window_ms);
+}
 bool Sen69c::isHchoWarmupActive() const {
     return ok_ && measuring_ && !hasHchoFault() && failures_ == 0 &&
            !hcho_last_ms_ && MonotonicClock::millis64() - gas_start_ms_ < HchoUnavailableMs + 2000;

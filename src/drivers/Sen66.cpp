@@ -293,6 +293,15 @@ bool Sen66::isWarmupActive() const {
     return (MonotonicClock::millis64() - measure_start_ms_) < Config::SEN66_GAS_WARMUP_MS;
 }
 
+bool Sen66::startedWithin(uint32_t window_ms) const {
+    // Unlike the gas warm-up, this follows every START: the sensor restarts
+    // its temperature compensation and its particle start-up on each of them.
+    if (!ok_ || !measuring_ || last_measurement_start_ms_ < 0) {
+        return false;
+    }
+    return (MonotonicClock::millis64() - last_measurement_start_ms_) < static_cast<int64_t>(window_ms);
+}
+
 int Sen66::smoothCo2(int new_val) {
     if (co2_first_) {
         for (int i = 0; i < 5; i++) {

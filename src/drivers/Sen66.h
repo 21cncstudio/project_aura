@@ -39,6 +39,8 @@ public:
     bool needsControlRecovery() const { return control_recovery_pending_; }
     bool vocResetPending() const { return voc_reset_pending_; }
     bool isWarmupActive() const;
+    // True while the latest START command is younger than window_ms.
+    bool startedWithin(uint32_t window_ms) const;
     int acquiredCo2() const { return acquired_co2_; }
     uint32_t lastDataMs() const { return last_data_ms_; }
 
