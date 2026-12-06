@@ -1526,7 +1526,8 @@ void test_sen66_manager_climate_warmup_follows_start_and_expires_without_new_dat
     TEST_ASSERT_FALSE(rig.data.temp_valid);
     setMillis(started + Config::SEN6X_CLIMATE_SETTLE_MS);
     const auto expired = rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
-    TEST_ASSERT_TRUE(expired.data_changed);
+    TEST_ASSERT_TRUE(expired.warmup_changed);
+    TEST_ASSERT_FALSE(expired.data_changed);
     TEST_ASSERT_FALSE(rig.data.climate_warmup);
     TEST_ASSERT_FALSE(rig.data.temp_valid);
 
@@ -1591,7 +1592,8 @@ void test_sen69c_manager_climate_warmup_clears_on_fault_and_stop() {
     rig.manager.disableSharedI2c();
     TEST_ASSERT_TRUE(rig.manager.stopHchoForRestart());
     const auto stopped = rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
-    TEST_ASSERT_TRUE(stopped.data_changed);
+    TEST_ASSERT_TRUE(stopped.warmup_changed);
+    TEST_ASSERT_FALSE(stopped.data_changed);
     TEST_ASSERT_FALSE(rig.data.climate_warmup);
 }
 

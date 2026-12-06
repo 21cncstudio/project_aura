@@ -794,7 +794,7 @@ SensorManager::PollResult SensorManager::poll(SensorData &data,
     if (!shared_i2c) {
         if (!shared_i2c_available_.load(std::memory_order_acquire) && data.climate_warmup) {
             data.climate_warmup = false;
-            result.data_changed = true;
+            result.warmup_changed = true;
         }
         return result;
     }
@@ -855,7 +855,8 @@ SensorManager::PollResult SensorManager::poll(SensorData &data,
     const bool climate_warmup = climate_settling && !sen6x_.hasClimateFault();
     if (data.climate_warmup != climate_warmup) {
         data.climate_warmup = climate_warmup;
-        result.data_changed = true;
+        // Refresh the UI without recording another sample in daily extrema.
+        result.warmup_changed = true;
     }
     if (hold_sen6x_startup_fields(data, climate_settling, sen6x_.isPmStartupActive())) {
         result.data_changed = true;
