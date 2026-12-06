@@ -8,9 +8,11 @@
 #include "ui/UiCo2CardPresentation.h"
 #include "ui/UiHchoCardPresentation.h"
 #include "ui/UiOptionalGasProfile.h"
+#include "ui/UiTempCardPresentation.h"
 #include "ui/UiText.h"
 #include "ui/ui.h"
 #include "ui/fonts.h"
+#include "ui/styles.h"
 #include "core/MathUtils.h"
 
 #include <cmath>
@@ -89,6 +91,59 @@ bool format_pm05_count(float value, char *buf, size_t buf_size) {
 
 } // namespace
 
+void UiController::update_temp_card() {
+    using UiTempCardPresentation::State;
+    const State state = UiTempCardPresentation::resolve(currentData.temp_valid,
+                                                        currentData.climate_warmup);
+    const bool warmup = state == State::Warmup;
+    lv_obj_t *const voc_label = objects.label_voc_warmup_1;
+    if (warmup && !temp_warmup_label_ && objects.card_temp_pro && voc_label) {
+        temp_warmup_label_ = lv_label_create(objects.card_temp_pro);
+        lv_obj_null_on_delete(&temp_warmup_label_);
+        lv_obj_set_pos(temp_warmup_label_, lv_obj_get_style_x(voc_label, LV_PART_MAIN),
+                      lv_obj_get_style_y(voc_label, LV_PART_MAIN));
+        lv_obj_set_size(temp_warmup_label_, lv_obj_get_style_width(voc_label, LV_PART_MAIN),
+                       lv_obj_get_style_height(voc_label, LV_PART_MAIN));
+        lv_obj_set_scrollable(temp_warmup_label_, false);
+        add_style_style_text_primary(temp_warmup_label_);
+        lv_obj_set_style_text_font(temp_warmup_label_,
+                                   lv_obj_get_style_text_font(voc_label, LV_PART_MAIN), LV_PART_MAIN);
+        lv_obj_set_style_text_align(temp_warmup_label_,
+                                    lv_obj_get_style_text_align(voc_label, LV_PART_MAIN), LV_PART_MAIN);
+        safe_label_set_text_static(temp_warmup_label_, UiText::LabelWarmup());
+    }
+
+    const bool show_warmup = warmup && temp_warmup_label_;
+    if (temp_warmup_label_) {
+        lv_obj_set_hidden(temp_warmup_label_, !show_warmup);
+    }
+    if (objects.label_temp_value_1) {
+        lv_obj_set_hidden(objects.label_temp_value_1, show_warmup);
+    }
+    if (objects.label_temp_unit_1) {
+        lv_obj_set_hidden(objects.label_temp_unit_1, show_warmup);
+    }
+    if (state == State::Value) {
+        float temp_display = currentData.temperature;
+        if (!temp_units_c) {
+            temp_display = (temp_display * 9.0f / 5.0f) + 32.0f;
+        }
+        char buf[16];
+        snprintf(buf, sizeof(buf), "%.1f", temp_display);
+        safe_label_set_text(objects.label_temp_value_1, buf);
+    } else {
+        safe_label_set_text(objects.label_temp_value_1, UiText::ValueMissing());
+    }
+    safe_label_set_text(objects.label_temp_unit_1, temp_units_c ? UiText::UnitC() : UiText::UnitF());
+
+    const lv_color_t temp_col = show_warmup ? color_blue()
+        : alert_color_for_mode(state == State::Value ? getTempColor(currentData.temperature) : color_inactive());
+    if (objects.dot_temp_1 &&
+        !lv_color_eq(lv_obj_get_style_bg_color(objects.dot_temp_1, LV_PART_MAIN), temp_col)) {
+        set_dot_color(objects.dot_temp_1, temp_col);
+    }
+}
+
 void UiController::update_sensor_cards(const AirQuality &aq, bool gas_warmup, bool show_co2_bar) {
     char buf[16];
 
@@ -150,21 +205,7 @@ void UiController::update_sensor_cards(const AirQuality &aq, bool gas_warmup, bo
         sync_co2_marker_border();
     }
 
-    if (currentData.temp_valid) {
-        float temp_display = currentData.temperature;
-        if (!temp_units_c) {
-            temp_display = (temp_display * 9.0f / 5.0f) + 32.0f;
-        }
-        snprintf(buf, sizeof(buf), "%.1f", temp_display);
-        safe_label_set_text(objects.label_temp_value_1, buf);
-    } else {
-        safe_label_set_text_static(objects.label_temp_value_1, UiText::ValueMissing());
-    }
-    if (objects.label_temp_unit_1) {
-        safe_label_set_text_static(objects.label_temp_unit_1, temp_units_c ? UiText::UnitC() : UiText::UnitF());
-    }
-    lv_color_t temp_col = currentData.temp_valid ? getTempColor(currentData.temperature) : color_inactive();
-    set_dot_color(objects.dot_temp_1, alert_color_for_mode(temp_col));
+    update_temp_card();
 
     if (currentData.hum_valid) {
         snprintf(buf, sizeof(buf), "%.0f", currentData.humidity);

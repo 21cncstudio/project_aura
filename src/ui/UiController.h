@@ -425,6 +425,7 @@ private:
     uint32_t active_graph_theme_signature();
     uint16_t temperature_graph_points() const;
     void update_sensor_cards(const AirQuality &aq, bool gas_warmup, bool show_co2_bar);
+    void update_temp_card();
     void update_settings_header();
     void update_theme_custom_info(bool presets);
     void update_web_page_panel();
@@ -1107,6 +1108,7 @@ private:
     bool graph_refresh_night_mode_ = false;
     uint32_t graph_refresh_theme_sig_ = 0;
     uint32_t graph_refresh_last_ms_ = 0;
+    lv_obj_t *temp_warmup_label_ = nullptr;
     lv_obj_t *temp_graph_label_min_ = nullptr;
     lv_obj_t *temp_graph_label_now_ = nullptr;
     lv_obj_t *temp_graph_label_max_ = nullptr;

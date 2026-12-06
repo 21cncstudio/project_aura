@@ -41,6 +41,7 @@ public:
     bool isWarmupActive() const;
     // True while the latest START command is younger than window_ms.
     bool startedWithin(uint32_t window_ms) const;
+    bool hasClimateFault() const;
     int acquiredCo2() const { return acquired_co2_; }
     uint32_t lastDataMs() const { return last_data_ms_; }
 
@@ -105,6 +106,7 @@ private:
     int64_t next_poll_ms_ = 0;
     uint32_t last_status_ms_ = 0;
     uint8_t fail_count_ = 0;
+    bool measurement_transport_fault_ = false;
     uint32_t status_last_ = 0;
     int64_t measure_start_ms_ = -1;
     int64_t last_measurement_start_ms_ = -1;

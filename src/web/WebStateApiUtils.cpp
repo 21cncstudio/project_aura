@@ -159,6 +159,7 @@ void fillJson(ArduinoJson::JsonObject root, const Payload &payload) {
     sensors["nh3_sensor_present"] = data.nh3_sensor_present;
     sensors["nh3_warmup"] = data.nh3_warmup;
     sensors["gas_warmup"] = payload.gas_warmup;
+    sensors["climate_warmup"] = data.climate_warmup;
 
     ArduinoJson::JsonObject derived = root["derived"].to<ArduinoJson::JsonObject>();
     const bool climate_valid = data.temp_valid && data.hum_valid;

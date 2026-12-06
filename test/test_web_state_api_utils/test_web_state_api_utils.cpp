@@ -91,6 +91,8 @@ void test_web_state_api_utils_fill_json_populates_sensor_network_and_settings_fi
     TEST_ASSERT_TRUE(doc["success"].as<bool>());
     TEST_ASSERT_TRUE(doc["ota_busy"].as<bool>());
     TEST_ASSERT_EQUAL_FLOAT(22.5f, doc["sensors"]["temp"].as<float>());
+    TEST_ASSERT_TRUE(doc["sensors"]["climate_warmup"].is<bool>());
+    TEST_ASSERT_FALSE(doc["sensors"]["climate_warmup"].as<bool>());
     TEST_ASSERT_EQUAL_FLOAT(24.0f, doc["sensors"]["hcho"].as<float>());
     TEST_ASSERT_TRUE(doc["sensors"]["hcho_sensor_present"].as<bool>());
     TEST_ASSERT_FALSE(doc["sensors"]["hcho_warmup"].as<bool>());
@@ -127,6 +129,7 @@ void test_web_state_api_utils_fill_json_populates_sensor_network_and_settings_fi
 
 void test_web_state_api_utils_fill_json_sets_nulls_when_values_are_unavailable() {
     WebStateApiUtils::Payload payload{};
+    payload.data.climate_warmup = true;
     payload.uptime_s = 10;
     payload.timestamp_ms = 20;
     payload.network.ap_mode = true;
@@ -141,6 +144,7 @@ void test_web_state_api_utils_fill_json_sets_nulls_when_values_are_unavailable()
 
     TEST_ASSERT_TRUE(doc["time_epoch_s"].isNull());
     TEST_ASSERT_TRUE(doc["sensors"]["temp"].isNull());
+    TEST_ASSERT_TRUE(doc["sensors"]["climate_warmup"].as<bool>());
     TEST_ASSERT_FALSE(doc["sensors"]["hcho_sensor_present"].as<bool>());
     TEST_ASSERT_FALSE(doc["sensors"]["hcho_warmup"].as<bool>());
     TEST_ASSERT_TRUE(doc["sensors"]["optional_gas_ppm_decimals"].isNull());

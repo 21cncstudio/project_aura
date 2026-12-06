@@ -352,7 +352,7 @@ bool invalidate_sen66_fields(SensorData &data) {
 
 // Keep back the SEN6x readings that are not yet trustworthy after a START.
 // They become "no value" for every consumer, exactly as before the first
-// sample of a boot, so nothing downstream needs to know about the hold.
+// sample of a boot, regardless of whether the UI indicates warmup.
 bool hold_sen6x_startup_fields(SensorData &data, bool climate_settling, bool pm_starting) {
     bool changed = false;
 
@@ -792,6 +792,10 @@ SensorManager::PollResult SensorManager::poll(SensorData &data,
     }
     SharedI2cLease shared_i2c(*this);
     if (!shared_i2c) {
+        if (!shared_i2c_available_.load(std::memory_order_acquire) && data.climate_warmup) {
+            data.climate_warmup = false;
+            result.data_changed = true;
+        }
         return result;
     }
     if (sen6x_.sen66VocResetPending() &&
@@ -847,9 +851,13 @@ SensorManager::PollResult SensorManager::poll(SensorData &data,
         data.co2 = 0;
         result.data_changed = true;
     }
-    if (hold_sen6x_startup_fields(data,
-                                  sen6x_.isClimateSettleActive(),
-                                  sen6x_.isPmStartupActive())) {
+    const bool climate_settling = sen6x_.isClimateSettleActive();
+    const bool climate_warmup = climate_settling && !sen6x_.hasClimateFault();
+    if (data.climate_warmup != climate_warmup) {
+        data.climate_warmup = climate_warmup;
+        result.data_changed = true;
+    }
+    if (hold_sen6x_startup_fields(data, climate_settling, sen6x_.isPmStartupActive())) {
         result.data_changed = true;
     }
 

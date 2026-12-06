@@ -42,6 +42,7 @@ bool Sen66::begin() {
     next_poll_ms_ = 0;
     last_status_ms_ = 0;
     fail_count_ = 0;
+    measurement_transport_fault_ = false;
     status_last_ = 0;
     measure_start_ms_ = -1;
     last_measurement_start_ms_ = -1;
@@ -305,6 +306,11 @@ bool Sen66::startedWithin(uint32_t window_ms) const {
     return (MonotonicClock::millis64() - last_measurement_start_ms_) < static_cast<int64_t>(window_ms);
 }
 
+bool Sen66::hasClimateFault() const {
+    return measurement_transport_fault_ ||
+           (status_last_ & (Sen66Status::kFanError | Sen66Status::kRhTemperatureError));
+}
+
 int Sen66::smoothCo2(int new_val) {
     if (co2_first_) {
         for (int i = 0; i < 5; i++) {
@@ -488,6 +494,8 @@ bool Sen66::stop() {
 void Sen66::recordMeasurementStart() {
     last_measurement_start_ms_ = MonotonicClock::millis64();
     next_poll_ms_ = last_measurement_start_ms_ + Config::SEN66_FIRST_POLL_DELAY_MS;
+    fail_count_ = 0;
+    measurement_transport_fault_ = false;
 }
 
 bool Sen66::startMeasurement() {
@@ -1193,6 +1201,7 @@ void Sen66::poll(SensorData &data, bool &changed) {
         if (++fail_count_ == 3) {
             LOGW("SEN66", "data ready read failed");
             fail_count_ = 0;
+            measurement_transport_fault_ = true;
         }
         return;
     }
@@ -1206,10 +1215,12 @@ void Sen66::poll(SensorData &data, bool &changed) {
         data = newData;
         last_data_ms_ = now;
         fail_count_ = 0;
+        measurement_transport_fault_ = false;
     } else {
         if (++fail_count_ == 3) {
             LOGW("SEN66", "read values failed");
             fail_count_ = 0;
+            measurement_transport_fault_ = true;
         }
     }
 }

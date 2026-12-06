@@ -1498,6 +1498,103 @@ void test_sen66_manager_holds_climate_and_particles_after_boot_and_after_restart
     TEST_ASSERT_TRUE(rig.data.pm_valid);
 }
 
+void test_sen66_manager_climate_warmup_follows_start_and_expires_without_new_data_after_wrap() {
+    ManagerRig rig;
+    setMillis((uint64_t{1} << 32) - 30000);
+    rig.begin();
+    rig.poll();
+    TEST_ASSERT_FALSE(rig.data.climate_warmup);
+
+    setMillis(rig.manager.sen66NextRetryMsForTest());
+    const auto deadline = getMillis() + 3000;
+    while (lastStartWriteMs() == 0 && getMillis() < deadline) {
+        rig.poll();
+    }
+    const auto started = lastStartWriteMs();
+    TEST_ASSERT_TRUE(started > 0 && started < (uint64_t{1} << 32));
+    TEST_ASSERT_TRUE(rig.data.climate_warmup);
+    setWord(Config::SEN66_CMD_DATA_READY, 0);
+    rig.run(5000);
+
+    // Do the scheduled I2C reads before the boundary: their command delays
+    // advance the mock clock during a poll.
+    setMillis(started + Config::SEN6X_CLIMATE_SETTLE_MS - 100);
+    rig.poll();
+    setMillis(started + Config::SEN6X_CLIMATE_SETTLE_MS - 1);
+    rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+    TEST_ASSERT_TRUE(rig.data.climate_warmup);
+    TEST_ASSERT_FALSE(rig.data.temp_valid);
+    setMillis(started + Config::SEN6X_CLIMATE_SETTLE_MS);
+    const auto expired = rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+    TEST_ASSERT_TRUE(expired.data_changed);
+    TEST_ASSERT_FALSE(rig.data.climate_warmup);
+    TEST_ASSERT_FALSE(rig.data.temp_valid);
+
+    setMillis(started + (uint64_t{1} << 32) + 1000);
+    rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+    TEST_ASSERT_FALSE(rig.data.climate_warmup);
+}
+
+void test_sen66_manager_climate_warmup_clears_on_fault_and_when_measurement_stops() {
+    ManagerRig rig;
+    rig.boot();
+    TEST_ASSERT_TRUE(rig.data.climate_warmup);
+
+    // A reported RHT fault suppresses the hint while the same hold still masks readings.
+    const uint16_t fault[] = {0, Sen66Status::kRhTemperatureError};
+    setWords(Config::SEN66_CMD_READ_STATUS, fault, 2);
+    rig.run(Config::SEN66_STATUS_MS + Config::SEN66_POLL_MS);
+    TEST_ASSERT_FALSE(rig.data.climate_warmup);
+    TEST_ASSERT_FALSE(rig.data.temp_valid);
+    TEST_ASSERT_FALSE(rig.data.hum_valid);
+
+    setMeasurements();
+    rig.run(Config::SEN66_STATUS_MS + Config::SEN66_POLL_MS);
+    TEST_ASSERT_TRUE(rig.data.climate_warmup);
+
+    I2cMock::setDevicePresent(addr, false);
+    rig.run(5 * Config::SEN66_POLL_MS);
+    TEST_ASSERT_FALSE(rig.data.climate_warmup);
+    TEST_ASSERT_FALSE(rig.data.temp_valid);
+
+    I2cMock::setDevicePresent(addr, true);
+    rig.run(2 * Config::SEN66_POLL_MS);
+    TEST_ASSERT_TRUE(rig.data.climate_warmup);
+    TEST_ASSERT_TRUE(rig.manager.deviceReset());
+    rig.poll();
+    TEST_ASSERT_FALSE(rig.data.climate_warmup);
+    TEST_ASSERT_FALSE(rig.data.temp_valid);
+}
+
+void test_sen69c_manager_climate_warmup_clears_on_fault_and_stop() {
+    ManagerRig rig;
+    useSen69c(rig);
+    const uint16_t values[] = {10, 20, 30, 40, 5000, 4800, 1000, 10, 12, 650};
+    setWords(0x04B5, values, 10);
+    setMillis(rig.manager.sen66NextRetryMsForTest());
+    rig.run(5000);
+    TEST_ASSERT_TRUE(rig.manager.isOk());
+    TEST_ASSERT_TRUE(rig.data.climate_warmup);
+
+    const uint16_t fault[] = {0, Sen66Status::kRhTemperatureError};
+    setWords(Config::SEN66_CMD_READ_STATUS, fault, 2);
+    rig.run(2000);
+    TEST_ASSERT_FALSE(rig.data.climate_warmup);
+    TEST_ASSERT_FALSE(rig.data.temp_valid);
+
+    setMeasurements();
+    setWords(0x04B5, values, 10);
+    rig.run(4000);
+    TEST_ASSERT_TRUE(rig.data.climate_warmup);
+    rig.run(Sen69c::Co2ConditioningMs);
+    TEST_ASSERT_TRUE(rig.data.climate_warmup);
+    rig.manager.disableSharedI2c();
+    TEST_ASSERT_TRUE(rig.manager.stopHchoForRestart());
+    const auto stopped = rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+    TEST_ASSERT_TRUE(stopped.data_changed);
+    TEST_ASSERT_FALSE(rig.data.climate_warmup);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_sen66_voc_reset_leaves_half_a_second_of_staleness_margin);
@@ -1505,6 +1602,9 @@ int main(int, char **) {
     RUN_TEST(test_sen66_first_ready_poll_is_1150ms_after_frc_and_asc);
     RUN_TEST(test_sen66_start_hold_follows_each_start_and_ignores_millis_wrap);
     RUN_TEST(test_sen66_manager_holds_climate_and_particles_after_boot_and_after_restart);
+    RUN_TEST(test_sen66_manager_climate_warmup_follows_start_and_expires_without_new_data_after_wrap);
+    RUN_TEST(test_sen66_manager_climate_warmup_clears_on_fault_and_when_measurement_stops);
+    RUN_TEST(test_sen69c_manager_climate_warmup_clears_on_fault_and_stop);
     RUN_TEST(test_sen66_frc_pressure_failure_keeps_measurement_running);
     RUN_TEST(test_sen66_resends_pressure_after_cooperative_device_reset);
     RUN_TEST(test_sen66_resends_pressure_after_direct_device_reset);
