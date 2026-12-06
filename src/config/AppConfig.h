@@ -511,8 +511,11 @@ namespace Config {
     // reports temperature about 3 C high and humidity about 10 %RH low until its
     // compensation engine has recognised the warm start (Sensirion, "SEN6x -
     // Temperature Acceleration and Compensation Instructions", section 2.4.2).
-    // On both bench boards the readings were back within 0.3 C and 1 %RH
-    // 100 s after START.
+    // Bench logs sampled about once a minute: the 7-inch board was within
+    // 0.3 C and 1 %RH of its later level 81.3 s after estimated START.
+    // The 4.3-inch board was still 3.2 %RH low at 63.3 s and within those
+    // limits at 124.3 s. The 7-inch temperature rose another 0.18 C over
+    // the next ten minutes.
     constexpr uint32_t SEN6X_CLIMATE_SETTLE_MS = 120UL * 1000UL;
     // SEN6x datasheet, table 2: particle start-up time, "until a stable
     // measurement is obtained". The first samples can also be a valid-looking 0.
