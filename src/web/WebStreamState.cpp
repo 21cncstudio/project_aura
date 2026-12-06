@@ -6,6 +6,7 @@
 
 #include "web/WebStreamState.h"
 
+#include <algorithm>
 #include <string.h>
 
 namespace {
@@ -38,40 +39,34 @@ void WebStreamState::reset() {
 }
 
 void WebStreamState::noteShellPriority(uint32_t now_ms, uint32_t wifi_sta_connected_elapsed_ms) {
-    uint32_t priority_until_ms = now_ms + kWebShellMqttPriorityMs;
+    uint32_t duration_ms = kWebShellMqttPriorityMs;
     if (wifi_sta_connected_elapsed_ms > 0 &&
         wifi_sta_connected_elapsed_ms < kWebRecentStaConnectPriorityMs) {
-        const uint32_t sta_priority_until_ms =
-            now_ms + (kWebRecentStaConnectPriorityMs - wifi_sta_connected_elapsed_ms);
-        if (deadlineRemainingMs(now_ms, sta_priority_until_ms) >
-            deadlineRemainingMs(now_ms, priority_until_ms)) {
-            priority_until_ms = sta_priority_until_ms;
-        }
+        duration_ms = std::max(duration_ms,
+            kWebRecentStaConnectPriorityMs - wifi_sta_connected_elapsed_ms);
     }
 
     lock();
-    if (deadlineRemainingMs(now_ms, priority_until_ms) >
-        deadlineRemainingMs(now_ms, transfer_.shell_priority_until_ms)) {
-        transfer_.shell_priority_until_ms = priority_until_ms;
+    transfer_.pause.remainingMs(now_ms);
+    if (duration_ms > transfer_.shell_priority.remainingMs(now_ms)) {
+        transfer_.shell_priority = {now_ms, duration_ms};
     }
     unlock();
 }
 
 bool WebStreamState::shouldPauseMqtt(uint32_t now_ms) const {
     lock();
-    const bool paused = transfer_.active_count > 0 ||
-                        deadlineRemainingMs(now_ms, transfer_.pause_until_ms) > 0 ||
-                        deadlineRemainingMs(now_ms, transfer_.shell_priority_until_ms) > 0;
+    const uint32_t remaining_ms = pauseRemainingMsLocked(now_ms);
+    const bool paused = transfer_.active_count > 0 || remaining_ms > 0;
     unlock();
     return paused;
 }
 
 uint32_t WebStreamState::pauseRemainingMs(uint32_t now_ms) const {
     lock();
-    const uint32_t transfer_remaining = deadlineRemainingMs(now_ms, transfer_.pause_until_ms);
-    const uint32_t shell_remaining = deadlineRemainingMs(now_ms, transfer_.shell_priority_until_ms);
+    const uint32_t remaining_ms = pauseRemainingMsLocked(now_ms);
     unlock();
-    return transfer_remaining > shell_remaining ? transfer_remaining : shell_remaining;
+    return remaining_ms;
 }
 
 void WebStreamState::beginTransfer(uint32_t now_ms) {
@@ -216,27 +211,28 @@ WebTransferSnapshot WebStreamState::snapshot(uint32_t now_ms) const {
     copy.stats.last_max_write_ms = stats_.last_max_write_ms;
     copy.stats.last_uri = stats_.last_uri;
     copy.active_transfers = transfer_.active_count;
-    const uint32_t transfer_remaining = deadlineRemainingMs(now_ms, transfer_.pause_until_ms);
-    const uint32_t shell_remaining = deadlineRemainingMs(now_ms, transfer_.shell_priority_until_ms);
-    copy.mqtt_pause_remaining_ms =
-        transfer_remaining > shell_remaining ? transfer_remaining : shell_remaining;
+    copy.mqtt_pause_remaining_ms = pauseRemainingMsLocked(now_ms);
     unlock();
     return copy;
 }
 
-bool WebStreamState::deadlineReached(uint32_t now_ms, uint32_t due_ms) {
-    return static_cast<int32_t>(now_ms - due_ms) >= 0;
-}
-
-uint32_t WebStreamState::deadlineRemainingMs(uint32_t now_ms, uint32_t deadline_ms) {
-    if (deadline_ms == 0 || deadlineReached(now_ms, deadline_ms)) {
+uint32_t WebStreamState::PauseWindow::remainingMs(uint32_t now_ms) {
+    const uint32_t elapsed_ms = now_ms - started_ms;
+    if (elapsed_ms >= duration_ms) {
+        // Retire the window once seen expired so it cannot repeat after a full wrap.
+        duration_ms = 0;
         return 0;
     }
-    return deadline_ms - now_ms;
+    return duration_ms - elapsed_ms;
+}
+
+uint32_t WebStreamState::pauseRemainingMsLocked(uint32_t now_ms) const {
+    return std::max(transfer_.pause.remainingMs(now_ms), transfer_.shell_priority.remainingMs(now_ms));
 }
 
 void WebStreamState::noteTransferActivityLocked(uint32_t now_ms) {
-    transfer_.pause_until_ms = now_ms + kWebTransferMqttPauseMs;
+    transfer_.shell_priority.remainingMs(now_ms);
+    transfer_.pause = {now_ms, kWebTransferMqttPauseMs};
 }
 
 void WebStreamState::lock() const {

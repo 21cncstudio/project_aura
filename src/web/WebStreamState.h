@@ -84,14 +84,20 @@ private:
         char last_uri[kLastUriMaxLen + 1] = {};
     };
 
-    struct TransferState {
-        uint16_t active_count = 0;
-        uint32_t pause_until_ms = 0;
-        uint32_t shell_priority_until_ms = 0;
+    struct PauseWindow {
+        uint32_t started_ms = 0;
+        uint32_t duration_ms = 0;
+
+        uint32_t remainingMs(uint32_t now_ms);
     };
 
-    static bool deadlineReached(uint32_t now_ms, uint32_t due_ms);
-    static uint32_t deadlineRemainingMs(uint32_t now_ms, uint32_t deadline_ms);
+    struct TransferState {
+        uint16_t active_count = 0;
+        mutable PauseWindow pause;
+        mutable PauseWindow shell_priority;
+    };
+
+    uint32_t pauseRemainingMsLocked(uint32_t now_ms) const;
     void noteTransferActivityLocked(uint32_t now_ms);
     void lock() const;
     void unlock() const;

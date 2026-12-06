@@ -45,13 +45,12 @@ void StateMachine::reset() {
     created_ms_ = 0;
     pending_until_ms_ = 0;
     allowed_until_ms_ = 0;
-    terminal_until_ms_ = 0;
-    terminal_observed_ = false;
+    terminal_hold_active_ = false;
     expired_event_confirm_id_ = 0;
     terminal_state_ = State::Idle;
     terminal_confirm_id_ = 0;
     terminal_expected_size_ = 0;
-    terminal_record_until_ms_ = 0;
+    terminal_since_ms_ = 0;
 }
 
 Snapshot StateMachine::snapshot() const {
@@ -69,12 +68,12 @@ bool StateMachine::deadlineReached(uint32_t now_ms, uint32_t deadline_ms) const 
     return static_cast<int32_t>(now_ms - deadline_ms) >= 0;
 }
 
-bool StateMachine::isInactiveForNewRequest(uint32_t now_ms) const {
+bool StateMachine::isInactiveForNewRequest() const {
     if (state_ == State::Idle || state_ == State::Consumed) {
         return true;
     }
     if (state_ == State::Denied || state_ == State::Expired) {
-        return terminal_observed_ || deadlineReached(now_ms, terminal_until_ms_);
+        return !terminal_hold_active_;
     }
     return false;
 }
@@ -82,8 +81,11 @@ bool StateMachine::isInactiveForNewRequest(uint32_t now_ms) const {
 void StateMachine::enterTerminal(State state, uint32_t now_ms) {
     state_ = state;
     allowed_until_ms_ = 0;
-    terminal_until_ms_ = now_ms + kTerminalRetentionMs;
-    terminal_observed_ = false;
+    terminal_hold_active_ = true;
+    terminal_state_ = state;
+    terminal_confirm_id_ = confirm_id_;
+    terminal_expected_size_ = expected_size_;
+    terminal_since_ms_ = now_ms;
     if (state == State::Expired) {
         // Expiry may first be observed by prepare(), consumeForUpload(),
         // allowCurrent(), or denyCurrent(). Keep the UI event pending until
@@ -91,41 +93,31 @@ void StateMachine::enterTerminal(State state, uint32_t now_ms) {
         // visible indefinitely.
         expired_event_confirm_id_ = confirm_id_;
     }
-    recordTerminal(state, now_ms);
 }
 
 void StateMachine::noteTerminalObserved() {
-    if (state_ == State::Denied || state_ == State::Expired) {
-        terminal_observed_ = true;
-        terminal_until_ms_ = 0;
-    }
-}
-
-void StateMachine::recordTerminal(State state, uint32_t now_ms) {
-    if (state != State::Denied && state != State::Expired) {
-        return;
-    }
-    terminal_state_ = state;
-    terminal_confirm_id_ = confirm_id_;
-    terminal_expected_size_ = expected_size_;
-    terminal_record_until_ms_ = now_ms + kPendingTimeoutMs;
+    terminal_hold_active_ = false;
 }
 
 bool StateMachine::terminalRecordMatches(uint32_t confirm_id,
-                                         size_t expected_size,
-                                         uint32_t now_ms) const {
-    if (terminal_state_ != State::Denied && terminal_state_ != State::Expired) {
-        return false;
-    }
-    if (deadlineReached(now_ms, terminal_record_until_ms_)) {
-        return false;
-    }
-    return terminal_confirm_id_ != 0 &&
+                                         size_t expected_size) const {
+    return terminal_state_ != State::Idle &&
+           terminal_confirm_id_ != 0 &&
            confirm_id == terminal_confirm_id_ &&
            expected_size == terminal_expected_size_;
 }
 
 void StateMachine::expireIfDue(uint32_t now_ms) {
+    if (terminal_state_ != State::Idle) {
+        const uint32_t terminal_age_ms = now_ms - terminal_since_ms_;
+        if (terminal_age_ms >= kTerminalRetentionMs) {
+            terminal_hold_active_ = false;
+        }
+        if (terminal_age_ms >= kPendingTimeoutMs) {
+            terminal_state_ = State::Idle;
+        }
+    }
+
     if (state_ == State::Pending && deadlineReached(now_ms, pending_until_ms_)) {
         enterTerminal(State::Expired, now_ms);
         return;
@@ -149,8 +141,6 @@ PrepareDecision StateMachine::createPending(size_t expected_size, uint32_t now_m
     created_ms_ = now_ms;
     pending_until_ms_ = now_ms + kPendingTimeoutMs;
     allowed_until_ms_ = 0;
-    terminal_until_ms_ = 0;
-    terminal_observed_ = false;
 
     PrepareDecision decision;
     decision.status = PrepareStatus::Required;
@@ -171,7 +161,7 @@ PrepareDecision StateMachine::prepare(size_t expected_size,
     expireIfDue(now_ms);
 
     if (!has_confirm_id) {
-        if (isInactiveForNewRequest(now_ms)) {
+        if (isInactiveForNewRequest()) {
             return createPending(expected_size, now_ms);
         }
 
@@ -185,7 +175,7 @@ PrepareDecision StateMachine::prepare(size_t expected_size,
     decision.confirm_id = confirm_id_;
 
     if (!matches(confirm_id, expected_size)) {
-        if (terminalRecordMatches(confirm_id, expected_size, now_ms)) {
+        if (terminalRecordMatches(confirm_id, expected_size)) {
             decision.confirm_id = confirm_id;
             decision.status = terminal_state_ == State::Denied
                                   ? PrepareStatus::Denied
@@ -237,7 +227,7 @@ ConsumeDecision StateMachine::consumeForUpload(size_t expected_size,
 
     decision.confirm_id = confirm_id;
     if (!matches(confirm_id, expected_size)) {
-        if (terminalRecordMatches(confirm_id, expected_size, now_ms)) {
+        if (terminalRecordMatches(confirm_id, expected_size)) {
             decision.status = terminal_state_ == State::Denied
                                   ? ConsumeStatus::Denied
                                   : ConsumeStatus::Expired;
@@ -251,8 +241,6 @@ ConsumeDecision StateMachine::consumeForUpload(size_t expected_size,
         case State::Allowed:
             state_ = State::Consumed;
             allowed_until_ms_ = 0;
-            terminal_until_ms_ = 0;
-            terminal_observed_ = false;
             decision.status = ConsumeStatus::Consumed;
             return decision;
         case State::Pending:
@@ -283,8 +271,6 @@ bool StateMachine::allowCurrent(uint32_t expected_confirm_id, uint32_t now_ms) {
     }
     state_ = State::Allowed;
     allowed_until_ms_ = now_ms + kAllowedTimeoutMs;
-    terminal_until_ms_ = 0;
-    terminal_observed_ = false;
     return true;
 }
 
@@ -317,33 +303,28 @@ Snapshot snapshot() {
 }
 
 PrepareDecision prepare(size_t expected_size, bool has_confirm_id, uint32_t confirm_id) {
-    const uint32_t now_ms = millis();
     CriticalGuard guard;
-    return g_state.prepare(expected_size, has_confirm_id, confirm_id, now_ms);
+    return g_state.prepare(expected_size, has_confirm_id, confirm_id, millis());
 }
 
 ConsumeDecision consumeForUpload(size_t expected_size, bool has_confirm_id, uint32_t confirm_id) {
-    const uint32_t now_ms = millis();
     CriticalGuard guard;
-    return g_state.consumeForUpload(expected_size, has_confirm_id, confirm_id, now_ms);
+    return g_state.consumeForUpload(expected_size, has_confirm_id, confirm_id, millis());
 }
 
 bool allowCurrent(uint32_t expected_confirm_id) {
-    const uint32_t now_ms = millis();
     CriticalGuard guard;
-    return g_state.allowCurrent(expected_confirm_id, now_ms);
+    return g_state.allowCurrent(expected_confirm_id, millis());
 }
 
 bool denyCurrent(uint32_t expected_confirm_id) {
-    const uint32_t now_ms = millis();
     CriticalGuard guard;
-    return g_state.denyCurrent(expected_confirm_id, now_ms);
+    return g_state.denyCurrent(expected_confirm_id, millis());
 }
 
 uint32_t pollExpired() {
-    const uint32_t now_ms = millis();
     CriticalGuard guard;
-    return g_state.pollExpired(now_ms);
+    return g_state.pollExpired(millis());
 }
 
 const char *stateText(State state) {

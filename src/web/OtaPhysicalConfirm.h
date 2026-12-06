@@ -82,14 +82,13 @@ public:
 
 private:
     bool deadlineReached(uint32_t now_ms, uint32_t deadline_ms) const;
-    bool isInactiveForNewRequest(uint32_t now_ms) const;
+    bool isInactiveForNewRequest() const;
     void expireIfDue(uint32_t now_ms);
     PrepareDecision createPending(size_t expected_size, uint32_t now_ms);
     bool matches(uint32_t confirm_id, size_t expected_size) const;
     void enterTerminal(State state, uint32_t now_ms);
     void noteTerminalObserved();
-    void recordTerminal(State state, uint32_t now_ms);
-    bool terminalRecordMatches(uint32_t confirm_id, size_t expected_size, uint32_t now_ms) const;
+    bool terminalRecordMatches(uint32_t confirm_id, size_t expected_size) const;
 
     State state_ = State::Idle;
     uint32_t next_confirm_id_ = 1;
@@ -98,13 +97,12 @@ private:
     uint32_t created_ms_ = 0;
     uint32_t pending_until_ms_ = 0;
     uint32_t allowed_until_ms_ = 0;
-    uint32_t terminal_until_ms_ = 0;
-    bool terminal_observed_ = false;
+    bool terminal_hold_active_ = false;
     uint32_t expired_event_confirm_id_ = 0;
     State terminal_state_ = State::Idle;
     uint32_t terminal_confirm_id_ = 0;
     size_t terminal_expected_size_ = 0;
-    uint32_t terminal_record_until_ms_ = 0;
+    uint32_t terminal_since_ms_ = 0;
 };
 
 void reset();

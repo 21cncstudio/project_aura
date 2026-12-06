@@ -1,4 +1,5 @@
 #include <unity.h>
+#include <initializer_list>
 
 #include "web/WebStreamState.h"
 
@@ -138,6 +139,125 @@ void test_gradual_memory_drop_is_compared_to_first_event_in_group() {
     TEST_ASSERT_EQUAL_UINT32(2, state.snapshot(2).failure_count);
 }
 
+namespace {
+
+constexpr uint32_t kHourMs = 60 * 60 * 1000;
+constexpr uint32_t kDayMs = 24 * kHourMs;
+constexpr uint64_t kClockPeriodMs = uint64_t{1} << 32;
+constexpr uint32_t kStartMs = kHourMs;
+constexpr uint32_t kLongGapsMs[] = {24 * kDayMs + 21 * kHourMs, 25 * kDayMs,
+                                    30 * kDayMs, 40 * kDayMs, 49 * kDayMs};
+
+void assertPause(WebStreamState &state, uint32_t now, bool paused, uint32_t remaining) {
+    TEST_ASSERT_EQUAL_UINT32(remaining, state.pauseRemainingMs(now));
+    TEST_ASSERT_EQUAL_UINT32(remaining, state.snapshot(now).mqtt_pause_remaining_ms);
+    TEST_ASSERT_EQUAL(paused, state.shouldPauseMqtt(now));
+}
+
+void startWindow(WebStreamState &state, bool shell) {
+    if (shell) {
+        state.noteShellPriority(kStartMs, 0);
+    } else {
+        state.beginTransfer(kStartMs - 10);
+        state.endTransfer(kStartMs);
+    }
+}
+
+void checkWindowWithPolling(bool shell) {
+    WebStreamState state;
+    startWindow(state, shell);
+    assertPause(state, kStartMs + (shell ? 15000 : 2000), false, 0);
+    for (uint64_t elapsed = kHourMs; elapsed <= uint64_t{120} * kDayMs; elapsed += kHourMs) {
+        // The hourly grid misses the short interval where the old start repeats.
+        if (elapsed / kClockPeriodMs > (elapsed - kHourMs) / kClockPeriodMs) {
+            assertPause(state, kStartMs, false, 0);
+        }
+        assertPause(state, static_cast<uint32_t>(kStartMs + elapsed), false, 0);
+    }
+}
+
+void checkWindowWithoutPolling(bool shell) {
+    for (const uint32_t elapsed : kLongGapsMs) {
+        const uint32_t now = kStartMs + elapsed;
+        WebStreamState mqtt_first;
+        startWindow(mqtt_first, shell);
+        WebStreamState remaining_first;
+        startWindow(remaining_first, shell);
+        WebStreamState snapshot_first;
+        startWindow(snapshot_first, shell);
+        TEST_ASSERT_FALSE(mqtt_first.shouldPauseMqtt(now));
+        TEST_ASSERT_EQUAL_UINT32(0, remaining_first.pauseRemainingMs(now));
+        TEST_ASSERT_EQUAL_UINT32(0, snapshot_first.snapshot(now).mqtt_pause_remaining_ms);
+    }
+}
+
+}  // namespace
+
+void test_shell_priority_stays_expired_for_120_days_with_polling() {
+    checkWindowWithPolling(true);
+}
+
+void test_transfer_pause_stays_expired_for_120_days_with_polling() {
+    checkWindowWithPolling(false);
+}
+
+void test_shell_priority_expires_after_long_gaps_without_polling() {
+    checkWindowWithoutPolling(true);
+}
+
+void test_transfer_pause_expires_after_long_gaps_without_polling() {
+    checkWindowWithoutPolling(false);
+}
+
+void test_shell_reopen_after_30_days_starts_a_normal_window() {
+    WebStreamState state;
+    state.noteShellPriority(kStartMs, 0);
+    const uint32_t now = kStartMs + 30 * kDayMs;
+    state.noteShellPriority(now, 0);
+    assertPause(state, now, true, 15000);
+    assertPause(state, now + 15000, false, 0);
+}
+
+void test_pause_remaining_is_bounded_even_after_a_full_clock_period() {
+    for (const uint64_t elapsed : {uint64_t{25} * kDayMs, uint64_t{40} * kDayMs,
+                                  kClockPeriodMs, kClockPeriodMs + 44999}) {
+        WebStreamState state;
+        state.noteShellPriority(kStartMs, 1);
+        state.beginTransfer(kStartMs);
+        state.endTransfer(kStartMs);
+        const uint32_t now = static_cast<uint32_t>(kStartMs + elapsed);
+        TEST_ASSERT_LESS_OR_EQUAL_UINT32(45000, state.pauseRemainingMs(now));
+        TEST_ASSERT_LESS_OR_EQUAL_UINT32(45000, state.snapshot(now).mqtt_pause_remaining_ms);
+        if (elapsed >= kClockPeriodMs) {
+            assertPause(state, kStartMs + 45000, false, 0);
+        }
+    }
+}
+
+void test_pause_windows_keep_their_lengths_across_rollover() {
+    WebStreamState state;
+    constexpr uint32_t start = UINT32_MAX - 500;
+    state.noteShellPriority(start, 1);
+    assertPause(state, start, true, 44999);
+    state.noteShellPriority(start + 2000, 0);
+    assertPause(state, start + 2000, true, 42999);
+    assertPause(state, start + 44998, true, 1);
+    assertPause(state, start + 44999, false, 0);
+
+    state.noteShellPriority(start + 45000, 0);
+    assertPause(state, start + 45000, true, 15000);
+    assertPause(state, start + 60000, false, 0);
+
+    state.reset();
+    state.beginTransfer(start);
+    assertPause(state, start + 1999, true, 1);
+    assertPause(state, start + 2000, true, 0);
+    state.endTransfer(start + 2001);
+    assertPause(state, start + 2001, true, 2000);
+    assertPause(state, start + 4000, true, 1);
+    assertPause(state, start + 4001, false, 0);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_failure_ring_retains_order_capacity_and_counts_across_success);
@@ -148,5 +268,12 @@ int main(int, char **) {
     RUN_TEST(test_stream_state_shell_priority_uses_recent_sta_window_and_does_not_shorten);
     RUN_TEST(test_stream_state_snapshot_includes_stats_and_deferred_counts);
     RUN_TEST(test_stream_state_reset_clears_counters_and_priority);
+    RUN_TEST(test_shell_priority_stays_expired_for_120_days_with_polling);
+    RUN_TEST(test_transfer_pause_stays_expired_for_120_days_with_polling);
+    RUN_TEST(test_shell_priority_expires_after_long_gaps_without_polling);
+    RUN_TEST(test_transfer_pause_expires_after_long_gaps_without_polling);
+    RUN_TEST(test_shell_reopen_after_30_days_starts_a_normal_window);
+    RUN_TEST(test_pause_remaining_is_bounded_even_after_a_full_clock_period);
+    RUN_TEST(test_pause_windows_keep_their_lengths_across_rollover);
     return UNITY_END();
 }
