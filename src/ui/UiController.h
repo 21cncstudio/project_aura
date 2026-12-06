@@ -426,6 +426,13 @@ private:
     uint16_t temperature_graph_points() const;
     void update_sensor_cards(const AirQuality &aq, bool gas_warmup, bool show_co2_bar);
     void update_temp_card();
+    void ensure_warmup_label(lv_obj_t *card, lv_obj_t *&label);
+    void update_pm_card(lv_obj_t *card, lv_obj_t *&warmup_label, lv_obj_t *value_label,
+                        lv_obj_t *unit_label, lv_obj_t *dot, const char *value, lv_color_t value_color,
+                        bool show_unit = true);
+    void update_pm_cards(bool co_sensor_present, bool pm1_available);
+    void update_co_card(bool co_sensor_present, bool pm1_available);
+    void set_dot_color_if_changed(lv_obj_t *obj, lv_color_t color);
     void update_settings_header();
     void update_theme_custom_info(bool presets);
     void update_web_page_panel();
@@ -1109,6 +1116,9 @@ private:
     uint32_t graph_refresh_theme_sig_ = 0;
     uint32_t graph_refresh_last_ms_ = 0;
     lv_obj_t *temp_warmup_label_ = nullptr;
+    lv_obj_t *pm05_warmup_label_ = nullptr;
+    lv_obj_t *pm25_warmup_label_ = nullptr;
+    lv_obj_t *pm10_warmup_label_ = nullptr;
     lv_obj_t *temp_graph_label_min_ = nullptr;
     lv_obj_t *temp_graph_label_now_ = nullptr;
     lv_obj_t *temp_graph_label_max_ = nullptr;

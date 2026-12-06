@@ -61,6 +61,9 @@ void UiController::update_main_texts() {
     if (objects.label_time_title_2) safe_label_set_text(objects.label_time_title_2, UiText::LabelTimeCard());
     if (objects.label_voc_warmup_1) safe_label_set_text(objects.label_voc_warmup_1, UiText::LabelWarmup());
     safe_label_set_text_static(temp_warmup_label_, UiText::LabelWarmup());
+    safe_label_set_text_static(pm05_warmup_label_, UiText::LabelWarmup());
+    safe_label_set_text_static(pm25_warmup_label_, UiText::LabelWarmup());
+    safe_label_set_text_static(pm10_warmup_label_, UiText::LabelWarmup());
     if (objects.label_nox_warmup_1) safe_label_set_text(objects.label_nox_warmup_1, UiText::LabelWarmup());
     if (objects.label_co2_warmup) safe_label_set_text(objects.label_co2_warmup, UiText::LabelWarmup());
     if (objects.label_hcho_warmup) safe_label_set_text(objects.label_hcho_warmup, UiText::LabelWarmup());

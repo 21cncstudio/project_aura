@@ -522,6 +522,7 @@ namespace Config {
     // SEN6x datasheet, table 2: particle start-up time, "until a stable
     // measurement is obtained". The first samples can also be a valid-looking 0.
     constexpr uint32_t SEN6X_PM_STARTUP_MS = 30UL * 1000UL;
+    constexpr uint32_t SEN6X_PM_WARMUP_GRACE_MS = SEN6X_CLIMATE_WARMUP_GRACE_MS;
     constexpr float SEN66_TEMP_OFFSET_SLOPE = 0.0f;
     constexpr uint16_t SEN66_TEMP_OFFSET_TIME_S = 0;
     constexpr uint16_t SEN66_TEMP_OFFSET_SLOT = 0;

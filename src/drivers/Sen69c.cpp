@@ -314,6 +314,9 @@ bool Sen69c::startedWithin(uint32_t window_ms) const {
 bool Sen69c::hasClimateFault() const {
     return failures_ >= 3 || (status_ & (FanError | RhtError | Co2Error));
 }
+bool Sen69c::hasPmFault() const {
+    return failures_ >= 3 || (status_ & (FanError | PmError));
+}
 bool Sen69c::isHchoWarmupActive() const {
     return ok_ && measuring_ && !hasHchoFault() && failures_ == 0 &&
            !hcho_last_ms_ && MonotonicClock::millis64() - gas_start_ms_ < HchoUnavailableMs + 2000;

@@ -41,6 +41,7 @@ public:
     bool isClimateSettleActive() const { return state().climate_settle; }
     bool isWithinClimateWarmupGrace() const { return false; }
     bool isPmStartupActive() const { return state().pm_startup; }
+    bool isWithinPmWarmupGrace() const { return false; }
     bool isHchoWarmupActive() const { return isSen69c() && state().poll_data.hcho_warmup; }
     bool hasHchoFault() const { return isSen69c() && !state().ok; }
     bool takeHcho(float &v) {

@@ -25,6 +25,7 @@ struct SensorData {
     bool temp_valid = false;
     bool hum_valid = false;
     bool climate_warmup = false;
+    bool pm_warmup = false;
     bool pm_valid = false;
     bool pm05_valid = false;
     bool pm1_valid = false;

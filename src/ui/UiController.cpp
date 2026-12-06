@@ -3136,7 +3136,7 @@ void UiController::update_led_indicators() {
     set_indicator_visible(objects.dot_pm25_1);
     set_indicator_visible(objects.dot_pm05);
     set_indicator_visible(objects.dot_pm10_pro);
-    set_indicator_visible(objects.dot_pm1);
+    set_visible(objects.dot_pm1, visible && currentData.co_sensor_present && !currentData.pm_warmup);
     set_indicator_visible(objects.dot_voc_1);
     set_indicator_visible(objects.dot_voc_2);
     set_indicator_visible(objects.dot_nox_1);

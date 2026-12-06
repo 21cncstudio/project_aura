@@ -38,6 +38,10 @@ public:
     }
     bool hasClimateFault() const { return isSen69c() ? sen69c_.hasClimateFault() : sen66_.hasClimateFault(); }
     bool isPmStartupActive() const { return startedWithin(Config::SEN6X_PM_STARTUP_MS); }
+    bool isWithinPmWarmupGrace() const {
+        return startedWithin(Config::SEN6X_PM_STARTUP_MS + Config::SEN6X_PM_WARMUP_GRACE_MS);
+    }
+    bool hasPmFault() const { return isSen69c() ? sen69c_.hasPmFault() : sen66_.hasPmFault(); }
     bool isHchoWarmupActive() const { return isSen69c() && (isBusy() || (isOk() && sen69c_.isHchoWarmupActive())); }
     bool hasHchoFault() const { return isSen69c() && !isBusy() && (!identity_valid_ || sen69c_.hasHchoFault()); }
     bool takeHcho(float &value) { return isSen69c() && sen69c_.takeHcho(value); }

@@ -1711,6 +1711,177 @@ void test_sen69c_manager_climate_warmup_clears_on_fault_and_stop() {
     TEST_ASSERT_FALSE(rig.data.climate_warmup);
 }
 
+namespace {
+
+void bootForPmWarmup(ManagerRig &rig, bool sen69c) {
+    if (sen69c) {
+        useSen69c(rig);
+        const uint16_t values[] = {10, 20, 30, 40, 5000, 4800, 1000, 10, 12, 650};
+        setWords(0x04B5, values, 10);
+    } else {
+        rig.begin();
+    }
+    rig.poll();
+    TEST_ASSERT_FALSE(rig.data.pm_warmup);
+    setMillis(rig.manager.sen66NextRetryMsForTest());
+    rig.run(5000);
+    TEST_ASSERT_TRUE(rig.manager.isOk());
+    TEST_ASSERT_TRUE(rig.data.pm_warmup);
+    TEST_ASSERT_FALSE(rig.data.pm_valid);
+    TEST_ASSERT_FALSE(rig.data.pm05_valid);
+}
+
+uint64_t enterPmWarmupGrace(ManagerRig &rig) {
+    setWord(Config::SEN66_CMD_DATA_READY, 0);
+    const auto startup_end = lastStartWriteMs() + Config::SEN6X_PM_STARTUP_MS;
+    setMillis(startup_end - 200);
+    rig.run(150);
+    setMillis(startup_end - 1);
+    rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+    TEST_ASSERT_TRUE(rig.data.pm_warmup);
+    TEST_ASSERT_FALSE(rig.data.pm_valid);
+    setMillis(startup_end);
+    const auto boundary = rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+    TEST_ASSERT_TRUE(rig.data.pm_warmup);
+    TEST_ASSERT_FALSE(boundary.warmup_changed);
+    return startup_end + Config::SEN6X_PM_WARMUP_GRACE_MS;
+}
+
+void checkPmWarmupWaitsForCount(bool sen69c) {
+    ManagerRig rig;
+    bootForPmWarmup(rig, sen69c);
+    const auto deadline = enterPmWarmupGrace(rig);
+    const uint16_t unavailable[] = {0xFFFF, 0, 0, 0, 0};
+    setWords(Config::SEN66_CMD_READ_NUM_CONC, unavailable, 5);
+    setWord(Config::SEN66_CMD_DATA_READY, 1);
+    bool saw_masses = false;
+    while (getMillis() < deadline) {
+        const auto result = rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+        if (rig.data.pm05_valid) {
+            TEST_ASSERT_TRUE(saw_masses);
+            TEST_ASSERT_FALSE(rig.data.pm_warmup);
+            TEST_ASSERT_TRUE(result.warmup_changed);
+            TEST_ASSERT_TRUE(result.history_fresh_mask & ChartsHistory::metricBit(ChartsHistory::METRIC_PM05));
+            TEST_ASSERT_TRUE(rig.data.climate_warmup);
+            return;
+        }
+        TEST_ASSERT_TRUE(rig.data.pm_warmup);
+        TEST_ASSERT_FALSE(result.warmup_changed);
+        if (rig.data.pm25_valid && !saw_masses) {
+            TEST_ASSERT_TRUE(rig.data.pm1_valid && rig.data.pm4_valid && rig.data.pm10_valid);
+            TEST_ASSERT_TRUE(result.history_data.pm25_valid);
+            TEST_ASSERT_TRUE(result.history_fresh_mask & ChartsHistory::metricBit(ChartsHistory::METRIC_PM25));
+            TEST_ASSERT_FALSE(result.history_data.pm05_valid);
+            if (sen69c) {
+                TEST_ASSERT_FALSE(result.history_fresh_mask & ChartsHistory::metricBit(ChartsHistory::METRIC_PM05));
+            }
+            const uint16_t counts[] = {123, 0, 0, 0, 0};
+            setWords(Config::SEN66_CMD_READ_NUM_CONC, counts, 5);
+            saw_masses = true;
+        }
+        advanceMillis(20);
+    }
+    TEST_FAIL_MESSAGE("PM0.5 did not release the particle warmup before the deadline");
+}
+
+void checkPmWarmupDeadlineAcrossWrap(bool sen69c) {
+    constexpr uint64_t wrap = uint64_t{1} << 32;
+    setMillis(wrap - 30000);
+    ManagerRig rig;
+    bootForPmWarmup(rig, sen69c);
+    TEST_ASSERT_TRUE(lastStartWriteMs() < wrap);
+    const auto deadline = enterPmWarmupGrace(rig);
+    TEST_ASSERT_TRUE(deadline > wrap);
+    setMillis(deadline - 200);
+    rig.run(150);
+    setMillis(deadline - 1);
+    rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+    TEST_ASSERT_TRUE(rig.data.pm_warmup);
+    setMillis(deadline);
+    const auto expired = rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+    TEST_ASSERT_TRUE(expired.warmup_changed);
+    TEST_ASSERT_FALSE(expired.data_changed);
+    TEST_ASSERT_EQUAL_UINT32(0, expired.history_fresh_mask);
+    TEST_ASSERT_FALSE(rig.data.pm_warmup);
+    TEST_ASSERT_FALSE(rig.data.pm_valid);
+    setMillis(lastStartWriteMs() + wrap + 1000);
+    rig.poll();
+    TEST_ASSERT_FALSE(rig.data.pm_warmup);
+}
+
+void checkPmWarmupStatusFaults(bool sen69c) {
+    ManagerRig rig;
+    bootForPmWarmup(rig, sen69c);
+    const uint16_t warning[] = {static_cast<uint16_t>(Sen66Status::kFanSpeedWarning >> 16),
+                                Sen66Status::kGasSensorError};
+    setWords(Config::SEN66_CMD_READ_STATUS, warning, 2);
+    rig.run(Config::SEN66_STATUS_MS + Config::SEN66_POLL_MS);
+    TEST_ASSERT_TRUE(rig.data.pm_warmup);
+    for (const uint16_t fault_bit : {Sen66Status::kFanError, Sen66Status::kPmSensorError}) {
+        const uint16_t fault[] = {0, fault_bit};
+        setWords(Config::SEN66_CMD_READ_STATUS, fault, 2);
+        const auto until = getMillis() + Config::SEN66_STATUS_MS + Config::SEN66_POLL_MS;
+        while (rig.data.pm_warmup && getMillis() < until) {
+            const auto result = rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+            if (!rig.data.pm_warmup) {
+                TEST_ASSERT_TRUE(result.warmup_changed);
+                TEST_ASSERT_FALSE(rig.data.pm_valid);
+            }
+            advanceMillis(20);
+        }
+        TEST_ASSERT_FALSE(rig.data.pm_warmup);
+        if (fault_bit == Sen66Status::kFanError) {
+            const uint16_t clear[] = {0, 0};
+            setWords(Config::SEN66_CMD_READ_STATUS, clear, 2);
+            rig.run(Config::SEN66_STATUS_MS + Config::SEN66_POLL_MS);
+            TEST_ASSERT_TRUE(rig.data.pm_warmup);
+        }
+    }
+}
+
+void checkPmWarmupTransportFault(bool sen69c) {
+    ManagerRig rig;
+    bootForPmWarmup(rig, sen69c);
+    rig.run(200);
+    I2cMock::setDevicePresent(addr, false);
+    for (unsigned i = 1; i <= 3; ++i) {
+        advanceMillis(Config::SEN66_POLL_MS);
+        const auto result = rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+        TEST_ASSERT_EQUAL(i < 3, rig.data.pm_warmup);
+        TEST_ASSERT_EQUAL(i == 3, result.warmup_changed);
+        TEST_ASSERT_EQUAL_UINT32(0, result.history_fresh_mask);
+    }
+}
+
+void checkPmWarmupStopsDuringGrace(bool sen69c) {
+    ManagerRig rig;
+    bootForPmWarmup(rig, sen69c);
+    const auto deadline = enterPmWarmupGrace(rig);
+    if (sen69c) {
+        rig.manager.disableSharedI2c();
+        TEST_ASSERT_TRUE(rig.manager.stopHchoForRestart());
+    } else {
+        TEST_ASSERT_TRUE(rig.manager.deviceReset());
+    }
+    TEST_ASSERT_TRUE(getMillis() < deadline);
+    const auto stopped = rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+    TEST_ASSERT_TRUE(stopped.warmup_changed);
+    TEST_ASSERT_FALSE(rig.data.pm_warmup);
+}
+
+} // namespace
+
+void test_sen66_pm_warmup_waits_for_pm05() { checkPmWarmupWaitsForCount(false); }
+void test_sen69c_pm_warmup_waits_for_pm05() { checkPmWarmupWaitsForCount(true); }
+void test_sen66_pm_warmup_deadline_across_wrap() { checkPmWarmupDeadlineAcrossWrap(false); }
+void test_sen69c_pm_warmup_deadline_across_wrap() { checkPmWarmupDeadlineAcrossWrap(true); }
+void test_sen66_pm_warmup_status_faults() { checkPmWarmupStatusFaults(false); }
+void test_sen69c_pm_warmup_status_faults() { checkPmWarmupStatusFaults(true); }
+void test_sen66_pm_warmup_transport_fault() { checkPmWarmupTransportFault(false); }
+void test_sen69c_pm_warmup_transport_fault() { checkPmWarmupTransportFault(true); }
+void test_sen66_pm_warmup_stops_during_grace() { checkPmWarmupStopsDuringGrace(false); }
+void test_sen69c_pm_warmup_stops_during_grace() { checkPmWarmupStopsDuringGrace(true); }
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_sen66_voc_reset_leaves_half_a_second_of_staleness_margin);
@@ -1726,6 +1897,16 @@ int main(int, char **) {
     RUN_TEST(test_sen69c_manager_climate_warmup_clears_on_fault_during_grace);
     RUN_TEST(test_sen66_manager_climate_warmup_clears_on_fault_and_when_measurement_stops);
     RUN_TEST(test_sen69c_manager_climate_warmup_clears_on_fault_and_stop);
+    RUN_TEST(test_sen66_pm_warmup_waits_for_pm05);
+    RUN_TEST(test_sen69c_pm_warmup_waits_for_pm05);
+    RUN_TEST(test_sen66_pm_warmup_deadline_across_wrap);
+    RUN_TEST(test_sen69c_pm_warmup_deadline_across_wrap);
+    RUN_TEST(test_sen66_pm_warmup_status_faults);
+    RUN_TEST(test_sen69c_pm_warmup_status_faults);
+    RUN_TEST(test_sen66_pm_warmup_transport_fault);
+    RUN_TEST(test_sen69c_pm_warmup_transport_fault);
+    RUN_TEST(test_sen66_pm_warmup_stops_during_grace);
+    RUN_TEST(test_sen69c_pm_warmup_stops_during_grace);
     RUN_TEST(test_sen66_frc_pressure_failure_keeps_measurement_running);
     RUN_TEST(test_sen66_resends_pressure_after_cooperative_device_reset);
     RUN_TEST(test_sen66_resends_pressure_after_direct_device_reset);

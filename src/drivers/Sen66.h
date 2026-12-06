@@ -42,6 +42,7 @@ public:
     // True while the latest START command is younger than window_ms.
     bool startedWithin(uint32_t window_ms) const;
     bool hasClimateFault() const;
+    bool hasPmFault() const;
     int acquiredCo2() const { return acquired_co2_; }
     uint32_t lastDataMs() const { return last_data_ms_; }
 

@@ -335,7 +335,7 @@ void UiController::update_sensor_info_ui() {
             break;
         }
         case INFO_PM05: {
-            if (currentData.pm05_valid) {
+            if (!currentData.pm_warmup && currentData.pm05_valid) {
                 char buf[16];
                 if (format_pm05_count(currentData.pm05, buf, sizeof(buf))) {
                     safe_label_set_text(objects.label_sensor_value, buf);
@@ -350,7 +350,8 @@ void UiController::update_sensor_info_ui() {
                 : "#/cm3";
             safe_label_set_text(objects.label_sensor_info_unit, unit);
             lv_color_t pm05_col = currentData.pm05_valid ? getPM05Color(currentData.pm05) : color_inactive();
-            set_dot_color(objects.dot_sensor_info, alert_color_for_mode(pm05_col));
+            set_dot_color_if_changed(objects.dot_sensor_info,
+                                     alert_color_for_mode(currentData.pm_warmup ? color_blue() : pm05_col));
             set_pm05_info_mode(pm05_graph_mode_);
             if (pm05_graph_mode_ &&
                 should_refresh_active_graph(INFO_PM05, pm05_graph_range_, pm05_graph_points())) {
@@ -365,7 +366,7 @@ void UiController::update_sensor_info_ui() {
             const bool value_valid = pm4_selected
                 ? (currentData.pm4_valid && std::isfinite(currentData.pm4) && currentData.pm4 >= 0.0f)
                 : (currentData.pm25_valid && std::isfinite(currentData.pm25) && currentData.pm25 >= 0.0f);
-            if (value_valid) {
+            if (!currentData.pm_warmup && value_valid) {
                 char buf[16];
                 if (value < 10.0f) snprintf(buf, sizeof(buf), "%.1f", value);
                 else snprintf(buf, sizeof(buf), "%.0f", value);
@@ -383,7 +384,8 @@ void UiController::update_sensor_info_ui() {
             lv_color_t pm_col = value_valid
                 ? (pm4_selected ? getPM4Color(value) : getPM25Color(value))
                 : color_inactive();
-            set_dot_color(objects.dot_sensor_info, alert_color_for_mode(pm_col));
+            set_dot_color_if_changed(objects.dot_sensor_info,
+                                     alert_color_for_mode(currentData.pm_warmup ? color_blue() : pm_col));
             set_pm25_4_info_mode(pm25_4_graph_mode_);
             if (pm25_4_graph_mode_ &&
                 should_refresh_active_graph(info_sensor, pm25_4_graph_range_, pm25_4_graph_points())) {
@@ -392,7 +394,7 @@ void UiController::update_sensor_info_ui() {
             break;
         }
         case INFO_PM10: {
-            if (currentData.pm10_valid) {
+            if (!currentData.pm_warmup && currentData.pm10_valid) {
                 char buf[16];
                 if (currentData.pm10 < 10.0f) snprintf(buf, sizeof(buf), "%.1f", currentData.pm10);
                 else snprintf(buf, sizeof(buf), "%.0f", currentData.pm10);
@@ -408,7 +410,8 @@ void UiController::update_sensor_info_ui() {
             }
             safe_label_set_text(objects.label_sensor_info_unit, unit);
             lv_color_t pm10_col = currentData.pm10_valid ? getPM10Color(currentData.pm10) : color_inactive();
-            set_dot_color(objects.dot_sensor_info, alert_color_for_mode(pm10_col));
+            set_dot_color_if_changed(objects.dot_sensor_info,
+                                     alert_color_for_mode(currentData.pm_warmup ? color_blue() : pm10_col));
             set_pm1_10_info_mode(pm1_10_graph_mode_);
             if (pm1_10_graph_mode_ &&
                 should_refresh_active_graph(INFO_PM10, pm1_10_graph_range_, pm1_10_graph_points())) {
@@ -418,7 +421,7 @@ void UiController::update_sensor_info_ui() {
         }
         case INFO_PM1: {
             const bool pm1_available = currentData.pm1_valid && std::isfinite(currentData.pm1) && currentData.pm1 >= 0.0f;
-            if (pm1_available) {
+            if (!currentData.pm_warmup && pm1_available) {
                 char buf[16];
                 if (currentData.pm1 < 10.0f) snprintf(buf, sizeof(buf), "%.1f", currentData.pm1);
                 else snprintf(buf, sizeof(buf), "%.0f", currentData.pm1);
@@ -431,7 +434,8 @@ void UiController::update_sensor_info_ui() {
                 : "ug/m3";
             safe_label_set_text(objects.label_sensor_info_unit, unit);
             lv_color_t pm1_col = pm1_available ? getPM1Color(currentData.pm1) : color_inactive();
-            set_dot_color(objects.dot_sensor_info, alert_color_for_mode(pm1_col));
+            set_dot_color_if_changed(objects.dot_sensor_info,
+                                     alert_color_for_mode(currentData.pm_warmup ? color_blue() : pm1_col));
             set_pm1_10_info_mode(pm1_10_graph_mode_);
             if (pm1_10_graph_mode_ &&
                 should_refresh_active_graph(INFO_PM1, pm1_10_graph_range_, pm1_10_graph_points())) {

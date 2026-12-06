@@ -311,6 +311,11 @@ bool Sen66::hasClimateFault() const {
            (status_last_ & (Sen66Status::kFanError | Sen66Status::kRhTemperatureError));
 }
 
+bool Sen66::hasPmFault() const {
+    return measurement_transport_fault_ ||
+           (status_last_ & (Sen66Status::kFanError | Sen66Status::kPmSensorError));
+}
+
 int Sen66::smoothCo2(int new_val) {
     if (co2_first_) {
         for (int i = 0; i < 5; i++) {

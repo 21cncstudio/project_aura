@@ -128,6 +128,7 @@ public:
     // answers the two hold questions itself.
     bool startedWithin(uint32_t) const { return state().climate_settle; }
     bool hasClimateFault() const { return !state().ok; }
+    bool hasPmFault() const { return !state().ok; }
     int acquiredCo2() const { return state().poll_data.co2; }
     uint32_t lastDataMs() const { return state().last_data_ms; }
 };

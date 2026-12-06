@@ -792,8 +792,10 @@ SensorManager::PollResult SensorManager::poll(SensorData &data,
     }
     SharedI2cLease shared_i2c(*this);
     if (!shared_i2c) {
-        if (!shared_i2c_available_.load(std::memory_order_acquire) && data.climate_warmup) {
+        if (!shared_i2c_available_.load(std::memory_order_acquire) &&
+            (data.climate_warmup || data.pm_warmup)) {
             data.climate_warmup = false;
+            data.pm_warmup = false;
             result.warmup_changed = true;
         }
         return result;
@@ -852,7 +854,8 @@ SensorManager::PollResult SensorManager::poll(SensorData &data,
         result.data_changed = true;
     }
     const bool climate_settling = sen6x_.isClimateSettleActive();
-    if (hold_sen6x_startup_fields(data, climate_settling, sen6x_.isPmStartupActive())) {
+    const bool pm_starting = sen6x_.isPmStartupActive();
+    if (hold_sen6x_startup_fields(data, climate_settling, pm_starting)) {
         result.data_changed = true;
     }
 
@@ -989,6 +992,15 @@ SensorManager::PollResult SensorManager::poll(SensorData &data,
     if (data.climate_warmup != climate_warmup) {
         data.climate_warmup = climate_warmup;
         // Refresh the UI without recording another sample in daily extrema.
+        result.warmup_changed = true;
+    }
+    // The number concentration may arrive in a later poll than the masses.
+    const bool pm_ready = data.pm05_valid && data.pm1_valid && data.pm25_valid &&
+                          data.pm4_valid && data.pm10_valid;
+    const bool pm_warmup = !sen6x_.hasPmFault() &&
+        (pm_starting || (data.pm_warmup && !pm_ready && sen6x_.isWithinPmWarmupGrace()));
+    if (data.pm_warmup != pm_warmup) {
+        data.pm_warmup = pm_warmup;
         result.warmup_changed = true;
     }
     log_soft_warnings(data, warmup_now);

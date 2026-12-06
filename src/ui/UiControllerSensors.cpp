@@ -8,6 +8,7 @@
 #include "ui/UiCo2CardPresentation.h"
 #include "ui/UiHchoCardPresentation.h"
 #include "ui/UiOptionalGasProfile.h"
+#include "ui/UiPmCardPresentation.h"
 #include "ui/UiTempCardPresentation.h"
 #include "ui/UiText.h"
 #include "ui/ui.h"
@@ -89,28 +90,37 @@ bool format_pm05_count(float value, char *buf, size_t buf_size) {
     return true;
 }
 
+void format_pm_mass(float value, char *buf, size_t buf_size) {
+    snprintf(buf, buf_size, value < 10.0f ? "%.1f" : "%.0f", value);
+}
+
 } // namespace
+
+void UiController::ensure_warmup_label(lv_obj_t *card, lv_obj_t *&label) {
+    lv_obj_t *const voc_label = objects.label_voc_warmup_1;
+    if (label || !card || !voc_label) {
+        return;
+    }
+    label = lv_label_create(card);
+    lv_obj_null_on_delete(&label);
+    lv_obj_set_pos(label, lv_obj_get_style_x(voc_label, LV_PART_MAIN),
+                   lv_obj_get_style_y(voc_label, LV_PART_MAIN));
+    lv_obj_set_size(label, lv_obj_get_style_width(voc_label, LV_PART_MAIN),
+                    lv_obj_get_style_height(voc_label, LV_PART_MAIN));
+    lv_obj_set_scrollable(label, false);
+    add_style_style_text_primary(label);
+    lv_obj_set_style_text_font(label, lv_obj_get_style_text_font(voc_label, LV_PART_MAIN), LV_PART_MAIN);
+    lv_obj_set_style_text_align(label, lv_obj_get_style_text_align(voc_label, LV_PART_MAIN), LV_PART_MAIN);
+    safe_label_set_text_static(label, UiText::LabelWarmup());
+}
 
 void UiController::update_temp_card() {
     using UiTempCardPresentation::State;
     const State state = UiTempCardPresentation::resolve(currentData.temp_valid,
                                                         currentData.climate_warmup);
     const bool warmup = state == State::Warmup;
-    lv_obj_t *const voc_label = objects.label_voc_warmup_1;
-    if (warmup && !temp_warmup_label_ && objects.card_temp_pro && voc_label) {
-        temp_warmup_label_ = lv_label_create(objects.card_temp_pro);
-        lv_obj_null_on_delete(&temp_warmup_label_);
-        lv_obj_set_pos(temp_warmup_label_, lv_obj_get_style_x(voc_label, LV_PART_MAIN),
-                      lv_obj_get_style_y(voc_label, LV_PART_MAIN));
-        lv_obj_set_size(temp_warmup_label_, lv_obj_get_style_width(voc_label, LV_PART_MAIN),
-                       lv_obj_get_style_height(voc_label, LV_PART_MAIN));
-        lv_obj_set_scrollable(temp_warmup_label_, false);
-        add_style_style_text_primary(temp_warmup_label_);
-        lv_obj_set_style_text_font(temp_warmup_label_,
-                                   lv_obj_get_style_text_font(voc_label, LV_PART_MAIN), LV_PART_MAIN);
-        lv_obj_set_style_text_align(temp_warmup_label_,
-                                    lv_obj_get_style_text_align(voc_label, LV_PART_MAIN), LV_PART_MAIN);
-        safe_label_set_text_static(temp_warmup_label_, UiText::LabelWarmup());
+    if (warmup) {
+        ensure_warmup_label(objects.card_temp_pro, temp_warmup_label_);
     }
 
     const bool show_warmup = warmup && temp_warmup_label_;
@@ -141,6 +151,126 @@ void UiController::update_temp_card() {
     if (objects.dot_temp_1 &&
         !lv_color_eq(lv_obj_get_style_bg_color(objects.dot_temp_1, LV_PART_MAIN), temp_col)) {
         set_dot_color(objects.dot_temp_1, temp_col);
+    }
+}
+
+void UiController::set_dot_color_if_changed(lv_obj_t *obj, lv_color_t color) {
+    if (obj && !lv_color_eq(lv_obj_get_style_bg_color(obj, LV_PART_MAIN), color)) {
+        set_dot_color(obj, color);
+    }
+}
+
+void UiController::update_pm_card(lv_obj_t *card, lv_obj_t *&warmup_label, lv_obj_t *value_label,
+                                  lv_obj_t *unit_label, lv_obj_t *dot, const char *value, lv_color_t value_color,
+                                  bool show_unit) {
+    using UiPmCardPresentation::State;
+    if (currentData.pm_warmup) {
+        ensure_warmup_label(card, warmup_label);
+    }
+    const State state = UiPmCardPresentation::resolve(value != nullptr,
+                                                      currentData.pm_warmup && warmup_label);
+    const bool show_warmup = state == State::Warmup;
+    set_visible(warmup_label, show_warmup);
+    set_visible(value_label, !show_warmup);
+    set_visible(unit_label, show_unit && !show_warmup);
+    if (!show_warmup) {
+        safe_label_set_text(value_label, state == State::Value ? value : UiText::ValueMissing());
+    }
+    const lv_color_t color = show_warmup ? color_blue() : value_color;
+    set_dot_color_if_changed(dot, alert_color_for_mode(color));
+}
+
+void UiController::update_pm_cards(bool co_sensor_present, bool pm1_available) {
+    char buf[16];
+    const bool pm05_valid = currentData.pm05_valid && format_pm05_count(currentData.pm05, buf, sizeof(buf));
+    update_pm_card(objects.card_pm05_pro, pm05_warmup_label_, objects.label_pm05_value,
+                   objects.label_pm05_unit, objects.dot_pm05, pm05_valid ? buf : nullptr,
+                   currentData.pm05_valid ? getPM05Color(currentData.pm05) : color_inactive());
+
+    if (currentData.pm25_valid) {
+        format_pm_mass(currentData.pm25, buf, sizeof(buf));
+    }
+    update_pm_card(objects.card_pm25_pro, pm25_warmup_label_, objects.label_pm25_value_1,
+                   objects.label_pm25_unit_1, objects.dot_pm25_1, currentData.pm25_valid ? buf : nullptr,
+                   currentData.pm25_valid ? getPM25Color(currentData.pm25) : color_inactive());
+
+    if (currentData.pm10_valid) {
+        format_pm_mass(currentData.pm10, buf, sizeof(buf));
+    }
+    update_pm_card(objects.card_pm10_pro, pm10_warmup_label_, objects.label_pm10_value_pro,
+                   objects.label_pm10_unit, objects.dot_pm10_pro, currentData.pm10_valid ? buf : nullptr,
+                   currentData.pm10_valid ? getPM10Color(currentData.pm10) : color_inactive(),
+                   !co_sensor_present);
+
+    const bool show_pm1_in_pm10_card = co_sensor_present && !currentData.pm_warmup;
+    set_visible(objects.label_pm1_title, show_pm1_in_pm10_card);
+    set_visible(objects.label_pm1_value, show_pm1_in_pm10_card);
+    set_visible(objects.dot_pm1, show_pm1_in_pm10_card && led_indicators_enabled);
+    if (show_pm1_in_pm10_card) {
+        if (pm1_available) {
+            format_pm_mass(currentData.pm1, buf, sizeof(buf));
+        }
+        safe_label_set_text(objects.label_pm1_value, pm1_available ? buf : UiText::ValueMissing());
+        const lv_color_t color = pm1_available ? getPM1Color(currentData.pm1) : color_inactive();
+        set_dot_color_if_changed(objects.dot_pm1, alert_color_for_mode(color));
+    }
+}
+
+void UiController::update_co_card(bool co_sensor_present, bool pm1_available) {
+    char buf[16];
+    const bool show_warmup = co_sensor_present ? currentData.co_warmup : currentData.pm_warmup;
+    const bool co_available = has_valid_co_sensor_data(currentData);
+    if (objects.label_co_title) {
+        safe_label_set_text_static(objects.label_co_title, co_sensor_present ? "CO" : "PM1");
+    }
+    if (objects.label_co_unit) {
+        const lv_font_t *unit_font = &ui_font_jet_reg_14;
+        if (ui_language == Config::Language::ZH) {
+            unit_font = &ui_font_noto_sans_sc_reg_14;
+        } else if (ui_language == Config::Language::JA) {
+            unit_font = &ui_font_noto_sans_jp_reg_14;
+        }
+        const lv_font_t *current_font =
+            lv_obj_get_style_text_font(objects.label_co_unit, LV_PART_MAIN);
+        if (current_font != unit_font) {
+            lv_obj_set_style_text_font(objects.label_co_unit, unit_font, LV_PART_MAIN | LV_STATE_DEFAULT);
+        }
+        safe_label_set_text_static(objects.label_co_unit, co_sensor_present ? "ppm" : "ug/m\xC2\xB3");
+    }
+    set_visible(objects.label_co_warmup, show_warmup);
+    set_visible(objects.label_co_value, !show_warmup);
+    set_visible(objects.label_co_unit, !show_warmup);
+    if (objects.label_co_value) {
+        if (co_sensor_present) {
+            if (co_available) {
+                float co_ppm = get_co_ppm_value(currentData);
+                if (co_ppm > 0.0f && co_ppm < 10.0f) {
+                    snprintf(buf, sizeof(buf), "%.1f", co_ppm);
+                } else {
+                    snprintf(buf, sizeof(buf), "%.0f", co_ppm);
+                }
+            } else {
+                strcpy(buf, UiText::ValueMissingShort());
+            }
+        } else if (pm1_available) {
+            format_pm_mass(currentData.pm1, buf, sizeof(buf));
+        } else {
+            strcpy(buf, UiText::ValueMissing());
+        }
+        safe_label_set_text(objects.label_co_value, buf);
+    }
+    if (objects.dot_co) {
+        lv_color_t co_card_col = color_inactive();
+        if (show_warmup) {
+            co_card_col = color_blue();
+        } else if (co_sensor_present) {
+            if (co_available) {
+                co_card_col = getCOColor(get_co_ppm_value(currentData));
+            }
+        } else if (pm1_available) {
+            co_card_col = getPM1Color(currentData.pm1);
+        }
+        set_dot_color_if_changed(objects.dot_co, alert_color_for_mode(co_card_col));
     }
 }
 
@@ -280,61 +410,9 @@ void UiController::update_sensor_cards(const AirQuality &aq, bool gas_warmup, bo
         set_dot_color(objects.dot_mr, alert_color_for_mode(mr_col));
     }
 
-    if (currentData.pm25_valid) {
-        if (currentData.pm25 < 10.0f) snprintf(buf, sizeof(buf), "%.1f", currentData.pm25);
-        else snprintf(buf, sizeof(buf), "%.0f", currentData.pm25);
-        safe_label_set_text(objects.label_pm25_value_1, buf);
-    } else {
-        safe_label_set_text_static(objects.label_pm25_value_1, UiText::ValueMissing());
-    }
-    lv_color_t pm25_col = currentData.pm25_valid ? getPM25Color(currentData.pm25) : color_inactive();
-    set_dot_color(objects.dot_pm25_1, alert_color_for_mode(pm25_col));
-
-    if (currentData.pm10_valid) {
-        if (currentData.pm10 < 10.0f) snprintf(buf, sizeof(buf), "%.1f", currentData.pm10);
-        else snprintf(buf, sizeof(buf), "%.0f", currentData.pm10);
-        safe_label_set_text(objects.label_pm10_value_pro, buf);
-    } else {
-        safe_label_set_text_static(objects.label_pm10_value_pro, UiText::ValueMissing());
-    }
-    lv_color_t pm10_col = currentData.pm10_valid ? getPM10Color(currentData.pm10) : color_inactive();
-    set_dot_color(objects.dot_pm10_pro, alert_color_for_mode(pm10_col));
-
-    if (currentData.pm05_valid) {
-        if (!format_pm05_count(currentData.pm05, buf, sizeof(buf))) {
-            strcpy(buf, UiText::ValueMissing());
-        }
-        safe_label_set_text(objects.label_pm05_value, buf);
-    } else {
-        safe_label_set_text_static(objects.label_pm05_value, UiText::ValueMissing());
-    }
-    lv_color_t pm05_col = currentData.pm05_valid ? getPM05Color(currentData.pm05) : color_inactive();
-    set_dot_color(objects.dot_pm05, alert_color_for_mode(pm05_col));
-
     const bool pm1_available = currentData.pm1_valid && std::isfinite(currentData.pm1) && currentData.pm1 >= 0.0f;
     const bool co_sensor_present = has_co_sensor_data(currentData);
-    const bool show_pm1_in_pm10_card = co_sensor_present;
-    set_visible(objects.label_pm1_title, show_pm1_in_pm10_card);
-    set_visible(objects.label_pm1_value, show_pm1_in_pm10_card);
-    set_visible(objects.dot_pm1, show_pm1_in_pm10_card && led_indicators_enabled);
-    set_visible(objects.label_pm10_unit, !show_pm1_in_pm10_card);
-
-    if (show_pm1_in_pm10_card && objects.label_pm1_value) {
-        if (pm1_available) {
-            if (currentData.pm1 < 10.0f) {
-                snprintf(buf, sizeof(buf), "%.1f", currentData.pm1);
-            } else {
-                snprintf(buf, sizeof(buf), "%.0f", currentData.pm1);
-            }
-            safe_label_set_text(objects.label_pm1_value, buf);
-        } else {
-            safe_label_set_text_static(objects.label_pm1_value, UiText::ValueMissing());
-        }
-    }
-    if (show_pm1_in_pm10_card && objects.dot_pm1) {
-        lv_color_t pm1_col = pm1_available ? getPM1Color(currentData.pm1) : color_inactive();
-        set_dot_color(objects.dot_pm1, alert_color_for_mode(pm1_col));
-    }
+    update_pm_cards(co_sensor_present, pm1_available);
 
     const OptionalGasType optional_gas_type = get_optional_gas_type(currentData);
     const bool optional_gas_present = has_optional_gas_sensor_data(currentData);
@@ -484,73 +562,7 @@ void UiController::update_sensor_cards(const AirQuality &aq, bool gas_warmup, bo
         set_dot_color(objects.dot_hcho_1, alert_color_for_mode(hcho_col));
     }
 
-    const bool co_warmup = co_sensor_present && currentData.co_warmup;
-    const bool co_available = has_valid_co_sensor_data(currentData);
-    if (objects.label_co_title) {
-        safe_label_set_text_static(objects.label_co_title, co_sensor_present ? "CO" : "PM1");
-    }
-    if (objects.label_co_unit) {
-        const lv_font_t *unit_font = &ui_font_jet_reg_14;
-        if (ui_language == Config::Language::ZH) {
-            unit_font = &ui_font_noto_sans_sc_reg_14;
-        } else if (ui_language == Config::Language::JA) {
-            unit_font = &ui_font_noto_sans_jp_reg_14;
-        }
-        const lv_font_t *current_font =
-            lv_obj_get_style_text_font(objects.label_co_unit, LV_PART_MAIN);
-        if (current_font != unit_font) {
-            lv_obj_set_style_text_font(objects.label_co_unit, unit_font, LV_PART_MAIN | LV_STATE_DEFAULT);
-        }
-        safe_label_set_text_static(objects.label_co_unit, co_sensor_present ? "ppm" : "ug/m\xC2\xB3");
-    }
-    if (objects.label_co_warmup) {
-        co_warmup ? lv_obj_clear_flag(objects.label_co_warmup, LV_OBJ_FLAG_HIDDEN)
-                  : lv_obj_add_flag(objects.label_co_warmup, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (objects.label_co_value) {
-        co_warmup ? lv_obj_add_flag(objects.label_co_value, LV_OBJ_FLAG_HIDDEN)
-                  : lv_obj_clear_flag(objects.label_co_value, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (objects.label_co_unit) {
-        co_warmup ? lv_obj_add_flag(objects.label_co_unit, LV_OBJ_FLAG_HIDDEN)
-                  : lv_obj_clear_flag(objects.label_co_unit, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (objects.label_co_value) {
-        if (co_sensor_present) {
-            if (co_available) {
-                float co_ppm = get_co_ppm_value(currentData);
-                if (co_ppm > 0.0f && co_ppm < 10.0f) {
-                    snprintf(buf, sizeof(buf), "%.1f", co_ppm);
-                } else {
-                    snprintf(buf, sizeof(buf), "%.0f", co_ppm);
-                }
-            } else {
-                strcpy(buf, UiText::ValueMissingShort());
-            }
-        } else if (pm1_available) {
-            if (currentData.pm1 < 10.0f) {
-                snprintf(buf, sizeof(buf), "%.1f", currentData.pm1);
-            } else {
-                snprintf(buf, sizeof(buf), "%.0f", currentData.pm1);
-            }
-        } else {
-            strcpy(buf, UiText::ValueMissing());
-        }
-        safe_label_set_text(objects.label_co_value, buf);
-    }
-    if (objects.dot_co) {
-        lv_color_t co_card_col = color_inactive();
-        if (co_sensor_present) {
-            if (co_warmup) {
-                co_card_col = color_blue();
-            } else if (co_available) {
-                co_card_col = getCOColor(get_co_ppm_value(currentData));
-            }
-        } else if (pm1_available) {
-            co_card_col = getPM1Color(currentData.pm1);
-        }
-        set_dot_color(objects.dot_co, alert_color_for_mode(co_card_col));
-    }
+    update_co_card(co_sensor_present, pm1_available);
 
     // PRO divider lines follow active theme border color, no shadow.
     const lv_color_t divider_col = color_card_border();
