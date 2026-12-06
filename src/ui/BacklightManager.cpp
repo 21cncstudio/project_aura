@@ -13,6 +13,7 @@
 #include "core/BacklightWakeBreadcrumbs.h"
 #include "core/I2cBusRecovery.h"
 #include "core/Logger.h"
+#include "core/MonotonicClock.h"
 #include "core/WakePowerGuard.h"
 #include "lvgl_v8_port.h"
 #include "ui/ui.h"
@@ -114,7 +115,7 @@ void BacklightManager::attachBacklight(esp_panel::drivers::Backlight *backlight)
     backlight_on_ = panel_backlight_ && panel_backlight_->getBrightness() > 0;
     startup_pending_ = panel_backlight_ && !backlight_on_;
     startup_frame_ready_.store(false, std::memory_order_release);
-    schedule_boot_grace_until_ms_ = millis() + Config::BACKLIGHT_BOOT_GRACE_MS;
+    schedule_boot_grace_.arm(MonotonicClock::millis64(), Config::BACKLIGHT_BOOT_GRACE_MS);
     // Startup darkness must not be treated as an ordinary touch-to-wake sleep.
     lvgl_port_set_touch_mode(LVGL_PORT_TOUCH_MODE_SUPPRESSED);
 }
@@ -357,7 +358,7 @@ bool BacklightManager::processGuardedWake(uint32_t now_ms) {
         wake_event,
         &driver_attempted);
     if (backlight_on_ && wake_event == BacklightWakeBreadcrumbs::Event::StartupWake) {
-        schedule_boot_grace_until_ms_ = millis() + Config::BACKLIGHT_BOOT_GRACE_MS;
+        schedule_boot_grace_.arm(MonotonicClock::millis64(), Config::BACKLIGHT_BOOT_GRACE_MS);
     }
     guarded_wake_wait_exceeded_ = false;
     guarded_wake_started_ms_ = 0;
@@ -904,11 +905,8 @@ void BacklightManager::refreshScheduleWithGateHeld(bool trace_clock_transition) 
     if (startup_pending_ || guarded_wake_settle_pending_ || guarded_wake_render_pending_) {
         return;
     }
-    if (schedule_enabled_ && schedule_boot_grace_until_ms_ != 0) {
-        if (static_cast<int32_t>(millis() - schedule_boot_grace_until_ms_) < 0) {
-            return;
-        }
-        schedule_boot_grace_until_ms_ = 0;
+    if (schedule_enabled_ && schedule_boot_grace_.active(MonotonicClock::millis64())) {
+        return;
     }
 
     bool active = false;
