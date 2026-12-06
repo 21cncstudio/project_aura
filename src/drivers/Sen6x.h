@@ -33,6 +33,9 @@ public:
     // Temperature and humidity are off after every START until the sensor's
     // compensation settles; particle readings need their start-up time.
     bool isClimateSettleActive() const { return startedWithin(Config::SEN6X_CLIMATE_SETTLE_MS); }
+    bool isWithinClimateWarmupGrace() const {
+        return startedWithin(Config::SEN6X_CLIMATE_SETTLE_MS + Config::SEN6X_CLIMATE_WARMUP_GRACE_MS);
+    }
     bool hasClimateFault() const { return isSen69c() ? sen69c_.hasClimateFault() : sen66_.hasClimateFault(); }
     bool isPmStartupActive() const { return startedWithin(Config::SEN6X_PM_STARTUP_MS); }
     bool isHchoWarmupActive() const { return isSen69c() && (isBusy() || (isOk() && sen69c_.isHchoWarmupActive())); }

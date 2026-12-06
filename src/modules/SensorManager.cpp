@@ -852,12 +852,6 @@ SensorManager::PollResult SensorManager::poll(SensorData &data,
         result.data_changed = true;
     }
     const bool climate_settling = sen6x_.isClimateSettleActive();
-    const bool climate_warmup = climate_settling && !sen6x_.hasClimateFault();
-    if (data.climate_warmup != climate_warmup) {
-        data.climate_warmup = climate_warmup;
-        // Refresh the UI without recording another sample in daily extrema.
-        result.warmup_changed = true;
-    }
     if (hold_sen6x_startup_fields(data, climate_settling, sen6x_.isPmStartupActive())) {
         result.data_changed = true;
     }
@@ -988,6 +982,14 @@ SensorManager::PollResult SensorManager::poll(SensorData &data,
 
     if (apply_sanity_filters(data, currentHchoMinPpb(), currentHchoMaxPpb())) {
         result.data_changed = true;
+    }
+    const bool waiting_for_temperature = data.climate_warmup && !data.temp_valid;
+    const bool climate_warmup = !sen6x_.hasClimateFault() &&
+        (climate_settling || (waiting_for_temperature && sen6x_.isWithinClimateWarmupGrace()));
+    if (data.climate_warmup != climate_warmup) {
+        data.climate_warmup = climate_warmup;
+        // Refresh the UI without recording another sample in daily extrema.
+        result.warmup_changed = true;
     }
     log_soft_warnings(data, warmup_now);
 

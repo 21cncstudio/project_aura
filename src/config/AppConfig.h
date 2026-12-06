@@ -517,6 +517,8 @@ namespace Config {
     // limits at 124.3 s. The 7-inch temperature rose another 0.18 C over
     // the next ten minutes.
     constexpr uint32_t SEN6X_CLIMATE_SETTLE_MS = 120UL * 1000UL;
+    // The display can wait up to three 1 s polls for the first valid temperature.
+    constexpr uint32_t SEN6X_CLIMATE_WARMUP_GRACE_MS = 3000;
     // SEN6x datasheet, table 2: particle start-up time, "until a stable
     // measurement is obtained". The first samples can also be a valid-looking 0.
     constexpr uint32_t SEN6X_PM_STARTUP_MS = 30UL * 1000UL;

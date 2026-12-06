@@ -1498,7 +1498,7 @@ void test_sen66_manager_holds_climate_and_particles_after_boot_and_after_restart
     TEST_ASSERT_TRUE(rig.data.pm_valid);
 }
 
-void test_sen66_manager_climate_warmup_follows_start_and_expires_without_new_data_after_wrap() {
+void test_sen66_manager_climate_warmup_follows_start_and_expires_after_grace_across_wrap() {
     ManagerRig rig;
     setMillis((uint64_t{1} << 32) - 30000);
     rig.begin();
@@ -1525,6 +1525,20 @@ void test_sen66_manager_climate_warmup_follows_start_and_expires_without_new_dat
     TEST_ASSERT_TRUE(rig.data.climate_warmup);
     TEST_ASSERT_FALSE(rig.data.temp_valid);
     setMillis(started + Config::SEN6X_CLIMATE_SETTLE_MS);
+    const auto settling_ended = rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+    TEST_ASSERT_FALSE(settling_ended.warmup_changed);
+    TEST_ASSERT_FALSE(settling_ended.data_changed);
+    TEST_ASSERT_TRUE(rig.data.climate_warmup);
+    TEST_ASSERT_FALSE(rig.data.temp_valid);
+
+    const auto grace_end = started + Config::SEN6X_CLIMATE_SETTLE_MS +
+                           Config::SEN6X_CLIMATE_WARMUP_GRACE_MS;
+    setMillis(grace_end - 100);
+    rig.poll();
+    setMillis(grace_end - 1);
+    rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+    TEST_ASSERT_TRUE(rig.data.climate_warmup);
+    setMillis(grace_end);
     const auto expired = rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
     TEST_ASSERT_TRUE(expired.warmup_changed);
     TEST_ASSERT_FALSE(expired.data_changed);
@@ -1534,6 +1548,110 @@ void test_sen66_manager_climate_warmup_follows_start_and_expires_without_new_dat
     setMillis(started + (uint64_t{1} << 32) + 1000);
     rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
     TEST_ASSERT_FALSE(rig.data.climate_warmup);
+}
+
+namespace {
+
+uint64_t enterClimateWarmupGrace(ManagerRig &rig) {
+    setWord(Config::SEN66_CMD_DATA_READY, 0);
+    const auto settle_end = lastStartWriteMs() + Config::SEN6X_CLIMATE_SETTLE_MS;
+    // Let the scheduled read start before the boundary with no data ready.
+    setMillis(settle_end - 200);
+    rig.run(120);
+    setMillis(settle_end);
+    const auto result = rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+    TEST_ASSERT_FALSE(result.warmup_changed);
+    TEST_ASSERT_TRUE(rig.data.climate_warmup);
+    TEST_ASSERT_FALSE(rig.data.temp_valid);
+    TEST_ASSERT_FALSE(rig.data.hum_valid);
+    return settle_end + Config::SEN6X_CLIMATE_WARMUP_GRACE_MS;
+}
+
+void assertClimateWarmupEndsWithFirstTemperature(ManagerRig &rig) {
+    const auto grace_end = enterClimateWarmupGrace(rig);
+    setWord(Config::SEN66_CMD_DATA_READY, 1);
+    while (getMillis() < grace_end) {
+        const auto result = rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+        if (rig.data.temp_valid) {
+            TEST_ASSERT_TRUE(result.data_changed);
+            TEST_ASSERT_TRUE(result.warmup_changed);
+            TEST_ASSERT_TRUE(rig.data.hum_valid);
+            TEST_ASSERT_FALSE(rig.data.climate_warmup);
+            return;
+        }
+        TEST_ASSERT_FALSE(result.warmup_changed);
+        TEST_ASSERT_TRUE(rig.data.climate_warmup);
+        advanceMillis(20);
+    }
+    TEST_FAIL_MESSAGE("No valid temperature before the display grace expired");
+}
+
+void bootSen69cForClimateWarmup(ManagerRig &rig) {
+    useSen69c(rig);
+    const uint16_t values[] = {10, 20, 30, 40, 5000, 4800, 1000, 10, 12, 650};
+    setWords(0x04B5, values, 10);
+    setMillis(rig.manager.sen66NextRetryMsForTest());
+    rig.run(5000);
+    TEST_ASSERT_TRUE(rig.manager.isOk());
+    TEST_ASSERT_TRUE(rig.data.climate_warmup);
+}
+
+} // namespace
+
+void test_sen66_manager_climate_warmup_ends_with_first_temperature() {
+    ManagerRig rig;
+    rig.boot();
+    assertClimateWarmupEndsWithFirstTemperature(rig);
+}
+
+void test_sen69c_manager_climate_warmup_ends_with_first_temperature() {
+    ManagerRig rig;
+    bootSen69cForClimateWarmup(rig);
+    assertClimateWarmupEndsWithFirstTemperature(rig);
+}
+
+void test_sen69c_manager_climate_warmup_expires_without_new_data() {
+    ManagerRig rig;
+    bootSen69cForClimateWarmup(rig);
+    const auto grace_end = enterClimateWarmupGrace(rig);
+    setMillis(grace_end - 1);
+    rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+    TEST_ASSERT_TRUE(rig.data.climate_warmup);
+    setMillis(grace_end);
+    const auto expired = rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+    TEST_ASSERT_TRUE(expired.warmup_changed);
+    TEST_ASSERT_FALSE(expired.data_changed);
+    TEST_ASSERT_FALSE(rig.data.climate_warmup);
+    TEST_ASSERT_FALSE(rig.data.temp_valid);
+}
+
+void test_sen66_manager_climate_warmup_clears_on_reset_during_grace() {
+    ManagerRig rig;
+    rig.boot();
+    const auto grace_end = enterClimateWarmupGrace(rig);
+    TEST_ASSERT_TRUE(rig.manager.deviceReset());
+    TEST_ASSERT_TRUE(getMillis() < grace_end);
+    const auto stopped = rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+    TEST_ASSERT_TRUE(stopped.warmup_changed);
+    TEST_ASSERT_FALSE(rig.data.climate_warmup);
+}
+
+void test_sen69c_manager_climate_warmup_clears_on_fault_during_grace() {
+    ManagerRig rig;
+    bootSen69cForClimateWarmup(rig);
+    const auto grace_end = enterClimateWarmupGrace(rig);
+    const uint16_t fault[] = {0, Sen66Status::kRhTemperatureError};
+    setWords(Config::SEN66_CMD_READ_STATUS, fault, 2);
+    while (getMillis() < grace_end) {
+        const auto result = rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
+        if (!rig.data.climate_warmup) {
+            TEST_ASSERT_TRUE(result.warmup_changed);
+            TEST_ASSERT_FALSE(rig.data.temp_valid);
+            return;
+        }
+        advanceMillis(20);
+    }
+    TEST_FAIL_MESSAGE("Climate fault did not end the display grace");
 }
 
 void test_sen66_manager_climate_warmup_clears_on_fault_and_when_measurement_stops() {
@@ -1569,13 +1687,7 @@ void test_sen66_manager_climate_warmup_clears_on_fault_and_when_measurement_stop
 
 void test_sen69c_manager_climate_warmup_clears_on_fault_and_stop() {
     ManagerRig rig;
-    useSen69c(rig);
-    const uint16_t values[] = {10, 20, 30, 40, 5000, 4800, 1000, 10, 12, 650};
-    setWords(0x04B5, values, 10);
-    setMillis(rig.manager.sen66NextRetryMsForTest());
-    rig.run(5000);
-    TEST_ASSERT_TRUE(rig.manager.isOk());
-    TEST_ASSERT_TRUE(rig.data.climate_warmup);
+    bootSen69cForClimateWarmup(rig);
 
     const uint16_t fault[] = {0, Sen66Status::kRhTemperatureError};
     setWords(Config::SEN66_CMD_READ_STATUS, fault, 2);
@@ -1584,11 +1696,13 @@ void test_sen69c_manager_climate_warmup_clears_on_fault_and_stop() {
     TEST_ASSERT_FALSE(rig.data.temp_valid);
 
     setMeasurements();
+    const uint16_t values[] = {10, 20, 30, 40, 5000, 4800, 1000, 10, 12, 650};
     setWords(0x04B5, values, 10);
     rig.run(4000);
     TEST_ASSERT_TRUE(rig.data.climate_warmup);
     rig.run(Sen69c::Co2ConditioningMs);
     TEST_ASSERT_TRUE(rig.data.climate_warmup);
+    enterClimateWarmupGrace(rig);
     rig.manager.disableSharedI2c();
     TEST_ASSERT_TRUE(rig.manager.stopHchoForRestart());
     const auto stopped = rig.manager.poll(rig.data, rig.storage, rig.history, rig.asc);
@@ -1604,7 +1718,12 @@ int main(int, char **) {
     RUN_TEST(test_sen66_first_ready_poll_is_1150ms_after_frc_and_asc);
     RUN_TEST(test_sen66_start_hold_follows_each_start_and_ignores_millis_wrap);
     RUN_TEST(test_sen66_manager_holds_climate_and_particles_after_boot_and_after_restart);
-    RUN_TEST(test_sen66_manager_climate_warmup_follows_start_and_expires_without_new_data_after_wrap);
+    RUN_TEST(test_sen66_manager_climate_warmup_follows_start_and_expires_after_grace_across_wrap);
+    RUN_TEST(test_sen66_manager_climate_warmup_ends_with_first_temperature);
+    RUN_TEST(test_sen69c_manager_climate_warmup_ends_with_first_temperature);
+    RUN_TEST(test_sen69c_manager_climate_warmup_expires_without_new_data);
+    RUN_TEST(test_sen66_manager_climate_warmup_clears_on_reset_during_grace);
+    RUN_TEST(test_sen69c_manager_climate_warmup_clears_on_fault_during_grace);
     RUN_TEST(test_sen66_manager_climate_warmup_clears_on_fault_and_when_measurement_stops);
     RUN_TEST(test_sen69c_manager_climate_warmup_clears_on_fault_and_stop);
     RUN_TEST(test_sen66_frc_pressure_failure_keeps_measurement_running);

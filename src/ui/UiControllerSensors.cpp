@@ -136,7 +136,7 @@ void UiController::update_temp_card() {
     }
     safe_label_set_text(objects.label_temp_unit_1, temp_units_c ? UiText::UnitC() : UiText::UnitF());
 
-    const lv_color_t temp_col = show_warmup ? color_blue()
+    const lv_color_t temp_col = show_warmup ? alert_color_for_mode(color_blue())
         : alert_color_for_mode(state == State::Value ? getTempColor(currentData.temperature) : color_inactive());
     if (objects.dot_temp_1 &&
         !lv_color_eq(lv_obj_get_style_bg_color(objects.dot_temp_1, LV_PART_MAIN), temp_col)) {

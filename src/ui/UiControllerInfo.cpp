@@ -62,7 +62,7 @@ void UiController::update_sensor_info_ui() {
             safe_label_set_text(objects.label_sensor_value, buf);
             const lv_color_t temp_col = currentData.temp_valid
                 ? alert_color_for_mode(getTempColor(currentData.temperature))
-                : currentData.climate_warmup ? color_blue() : color_inactive();
+                : currentData.climate_warmup ? alert_color_for_mode(color_blue()) : color_inactive();
             set_dot_color(objects.dot_sensor_info, temp_col);
             set_temperature_info_mode(temp_graph_mode_);
             if (temp_graph_mode_ &&
