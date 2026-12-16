@@ -376,7 +376,7 @@ test("package CLI binds stable and beta channels to version shape", async () => 
       "--notes", prerelease.notes,
     ], { encoding: "utf8" });
     assert.notEqual(stablePrerelease.status, 0);
-    assert.match(stablePrerelease.stderr, /Stable releases require an exact X\.Y\.Z/);
+    assert.match(stablePrerelease.stderr, /Stable releases require X\.Y\.Z or a numbered revision such as X\.Y\.Z-r2\./);
   } finally {
     await rm(prerelease.root, { recursive: true, force: true });
   }
