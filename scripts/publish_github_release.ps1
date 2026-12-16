@@ -48,6 +48,7 @@ $sevenInchArtifacts = @{
   "1.2.1" = @("bb0280c2cd13a71dea5e8d985707799ab02c563d", "6d40b3b09665b76f9d1c6cbdd1df7539516e761191ed71d4619f89642104dbd1", 3408160)
   "1.2.1-r3" = @("c5a142a82a319776655398302a1ea6211a9b975d", "16df260bacffaec48db57baf773bf68e419dc6ac2d10a9b60813d04dfe801c50", 3409776)
   "1.2.1-r4" = @("5a057f5f8e850509a3d940f3d46e9b7cf276ec45", "e9ea1f6eae7ba843e3212ec6eeb72dddb1f2c7934ef7d4c4adef8a3ef8205101", 3398416)
+  "1.2.2" = @("bba64aa291c0144fa9483a401574892ab11dae14", "ddd6935efe4728963ebea5c05ecb19a78aa93612378eabc8d8f0c7100ce4f05e", 3403104)
 }
 if ($isSevenInch -and !$sevenInchArtifacts.ContainsKey($Version)) {
   throw "No qualified 7-inch GitHub OTA for version $Version."
@@ -139,7 +140,7 @@ if ($isSevenInch) {
   if ($releaseIdentity.source_commit -ne $pinned[0] -or
       $firmwareStamp[0].sha256 -ne $pinned[1] -or
       [long]$firmwareStamp[0].size_bytes -ne $pinned[2]) {
-    throw "This 7-inch image does not match the qualified 1.2.1 artifact."
+    throw "This 7-inch image does not match the qualified $Version artifact."
   }
   if ($AssetNames -and ($AssetNames.Count -ne 1 -or $AssetNames[0] -cne "project_aura_7-dual-i2c_${displayVersion}_ota_firmware.bin")) {
     throw "Only the qualified 7-inch OTA application may be uploaded."
